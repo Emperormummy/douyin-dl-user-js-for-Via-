@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name            抖音下载for Via浏览器
+// @name            抖音下载Ultimate by Kimi3.2f
 // @namespace       https://github.com/zhzLuke96/douyin-dl-user-js
-// @version         1.5.16-via
-// @description     为web版抖音增加下载按钮
-// @author          zhzluke96
+// @version         1.5.21-via
+// @description     为web版抖音增加下载按钮（全量档位与ratio=default母版实测体积择优 + 默认8线程多线程分段加速 + 实时进度条）
+// @author          zhzluke96,Mummy
 // @match           https://*.douyin.com/*
 // @icon            https://www.google.com/s2/favicons?sz=64&domain=douyin.com
 // @license         MIT
@@ -563,8 +563,14 @@
             /**
              * 下载视频分辨率策略
              * 可以选默认，最高清晰度，最小清晰度，和一些其他预设分辨率
+             * max / default 均按“最高分辨率级别 → 真实码率最高 → 文件最大”选原画档位，并优先下载该档位直链
              */
             download_video_mode: "max",
+            /**
+             * 多线程分段并发下载的连接数（1 表示单线程；默认 8，支持 1/2/4/6/8/12/16）
+             * 服务器支持 Range 分段时自动并发拉取，不支持或失败自动回退单流下载
+             */
+            download_threads: 8,
             /**
              * 文件名模板
              */
@@ -1173,14 +1179,14 @@ return (${body})`);
               Table,
               {
                 headers: ["清晰度", "分辨率", "编码", "FPS", "码率", "大小", "操作"],
-                rows: video.bitRateList.map((v3) => [
+                rows: [...video.bitRateList].sort((a3, b) => (b.realBitrate || b.bitRate || 0) - (a3.realBitrate || a3.bitRate || 0) || (b.dataSize || 0) - (a3.dataSize || 0)).map((v3) => [
                   v3.gearName,
                   v3.width + "x" + v3.height,
                   (v3.isH265 ? "H.265" : "H.264") + (v3.format === "dash" ? " dash" : ""),
                   v3.fps,
-                  (v3.bitRate / 1e3).toFixed(0),
+                  ((v3.realBitrate || v3.bitRate || 0) / 1e3).toFixed(0),
                   fmt.size(v3.dataSize),
-                  v3.playApi ? /* @__PURE__ */ u3(LaunchButtons, { url: v3.playApi }) : "-"
+                  (Array.isArray(v3.playAddr) && v3.playAddr[0]?.src) ? /* @__PURE__ */ u3(LaunchButtons, { url: String(v3.playAddr[0].src).replace(/^http:\/\//i, "https://") }) : v3.playApi ? /* @__PURE__ */ u3(LaunchButtons, { url: v3.playApi }) : "-"
                 ])
               }
             )
@@ -1665,9 +1671,9 @@ return (${body})`);
             /* @__PURE__ */ u3("legend", { className: c3.legend, children: "视频下载设置" }),
             /* @__PURE__ */ u3("div", { className: c3.row, children: [
               /* @__PURE__ */ u3("span", { className: c3.label, children: "分辨率策略" }),
-              /* @__PURE__ */ u3("select", { className: c3.select, value: cfg.download_video_mode, onChange: (e3) => update(() => cfg.download_video_mode = e3.target.value), children: [
-                /* @__PURE__ */ u3("option", { value: "default", children: "默认" }),
-                /* @__PURE__ */ u3("option", { value: "max", children: "最高清晰度" }),
+              /* @__PURE__ */ u3("select", { className: c3.select,               value: cfg.download_video_mode, onChange: (e3) => update(() => cfg.download_video_mode = e3.target.value), children: [
+                /* @__PURE__ */ u3("option", { value: "default", children: "默认（同最高画质）" }),
+                /* @__PURE__ */ u3("option", { value: "max", children: "最高画质（原画码率优先）" }),
                 /* @__PURE__ */ u3("option", { value: "min", children: "最低清晰度" }),
                 /* @__PURE__ */ u3("option", { value: "1080P", children: "1080P" }),
                 /* @__PURE__ */ u3("option", { value: "720P", children: "720P" }),
@@ -1689,7 +1695,19 @@ return (${body})`);
                 /* @__PURE__ */ u3("option", { value: "h265_prefer", children: "优先H.265" })
               ] })
             ] }),
-            /* @__PURE__ */ u3("div", { className: c3.hintText, children: "注意：实际下载时根据可用地址匹配，并非所有视频都提供所有编码。" })
+            /* @__PURE__ */ u3("div", { className: c3.row, children: [
+              /* @__PURE__ */ u3("span", { className: c3.label, children: "多线程下载" }),
+              /* @__PURE__ */ u3("select", { className: c3.select, value: cfg.download_threads || 8, onChange: (e3) => update(() => cfg.download_threads = Number(e3.target.value)), children: [
+                /* @__PURE__ */ u3("option", { value: 1, children: "1 线程（单线程备用）" }),
+                /* @__PURE__ */ u3("option", { value: 2, children: "2 线程" }),
+                /* @__PURE__ */ u3("option", { value: 4, children: "4 线程" }),
+                /* @__PURE__ */ u3("option", { value: 6, children: "6 线程" }),
+                /* @__PURE__ */ u3("option", { value: 8, children: "8 线程（默认推荐）" }),
+                /* @__PURE__ */ u3("option", { value: 12, children: "12 线程（激进）" }),
+                /* @__PURE__ */ u3("option", { value: 16, children: "16 线程（极限，不一定更快）" })
+              ] })
+            ] }),
+          /* @__PURE__ */ u3("div", { className: c3.hintText, children: "默认同时拉取全量码率档位（含 4K/H.265 隐藏高码率档）并实测 ratio=default 大小，按真实体积与分辨率择优——避免部分作品 ratio=default 只返回 720p 低码率流；支持 Range 的 CDN 自动启用 8 线程分段并发，失败自动切换同档位其他镜像与回退线路。16 线程在按 IP 限速的 CDN 上通常不比 8 线程快。" })
           ] }),
           /* @__PURE__ */ u3("fieldset", { className: c3.fieldset, children: [
             /* @__PURE__ */ u3("legend", { className: c3.legend, children: "重置配置" }),
@@ -1978,7 +1996,438 @@ return (${body})`);
     return ext.match(/[a-z0-9]+/i)?.[0].toLowerCase() ?? "";
   }
   __name(sanitizeFileExtension, "sanitizeFileExtension");
+  function formatBytesDl(n) {
+    const v = Number(n || 0);
+    if (v >= 1073741824) return (v / 1073741824).toFixed(2) + "GB";
+    if (v >= 1048576) return (v / 1048576).toFixed(2) + "MB";
+    if (v >= 1024) return (v / 1024).toFixed(0) + "KB";
+    return Math.max(0, Math.round(v)) + "B";
+  }
+  __name(formatBytesDl, "formatBytesDl");
+  function formatSpeedDl(bps) {
+    const v = Number(bps || 0);
+    if (v <= 0) return "";
+    if (v >= 1048576) return (v / 1048576).toFixed(2) + " MB/s";
+    if (v >= 1024) return (v / 1024).toFixed(0) + " KB/s";
+    return Math.round(v) + " B/s";
+  }
+  __name(formatSpeedDl, "formatSpeedDl");
+  function formatEtaDl(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds || 0)));
+    if (s < 1) return "即将完成";
+    if (s < 60) return "剩余约 " + s + "秒";
+    const m = Math.floor(s / 60);
+    return "剩余约 " + m + "分" + (s % 60 ? (s % 60) + "秒" : "");
+  }
+  __name(formatEtaDl, "formatEtaDl");
+  /**
+   * 醒目的悬浮下载进度面板（顶部悬浮卡片，避开右下角大按钮）
+   * 显示大号百分比、粗渐变进度条、实时速度、已下载/总大小、剩余时间与取消按钮。
+   */
+  function createDownloadProgressPanel() {
+    let rootEl = null;
+    let dotEl = null;
+    let titleEl = null;
+    let pctEl = null;
+    let closeBtn = null;
+    let trackEl = null;
+    let fillEl = null;
+    let sizeEl = null;
+    let speedEl = null;
+    let etaEl = null;
+    let subEl = null;
+    let cancelBtn = null;
+    let hideTimer = null;
+    let lastRenderTs = 0;
+    let renderTimer = null;
+    let onCancelFn = null;
+    const samples = [];
+    const state = {
+      active: false,
+      phase: "idle",
+      title: "正在准备下载",
+      percent: 0,
+      loaded: 0,
+      total: 0,
+      speedBps: 0,
+      indeterminate: true,
+      threads: 0,
+      chunksDone: 0,
+      chunksTotal: 0,
+      message: ""
+    };
+    const clearTimers = () => {
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      if (renderTimer) {
+        clearTimeout(renderTimer);
+        renderTimer = null;
+      }
+    };
+    const scheduleHide = (ms) => {
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        hideTimer = null;
+        hide();
+      }, ms);
+    };
+    const pushSample = (loaded) => {
+      const now = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+      samples.push({ t: now, bytes: loaded });
+      while (samples.length > 2 && now - samples[0].t > 3500) samples.shift();
+      if (samples.length >= 2) {
+        const oldest = samples[0];
+        const dt = (now - oldest.t) / 1e3;
+        if (dt >= 0.2) {
+          const db = loaded - oldest.bytes;
+          state.speedBps = db > 0 ? db / dt : 0;
+        }
+      }
+    };
+    const computePercent = () => {
+      if (state.total > 0) {
+        const raw = state.loaded / state.total * 100;
+        // 下载进行中最多显示到 99.9%（向下取整即 99%），只有真正保存成功才显示 100%
+        state.percent = state.active ? Math.max(0, Math.min(99.9, raw)) : Math.max(0, Math.min(100, raw));
+      } else if (!state.active && state.phase === "success") {
+        state.percent = 100;
+      }
+    };
+    const ensureDom = () => {
+      if (typeof document === "undefined" || !document.body) return false;
+      if (!rootEl) {
+        if (!document.getElementById("dy-dl-progress-anim-style")) {
+          const st = document.createElement("style");
+          st.id = "dy-dl-progress-anim-style";
+          st.textContent = "@keyframes dyDlIndet{0%{transform:translateX(-110%)}100%{transform:translateX(310%)}}@keyframes dyDlPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.8)}}";
+          (document.head || document.documentElement).appendChild(st);
+        }
+        rootEl = document.createElement("div");
+        rootEl.id = "dy-dl-download-progress";
+        Object.assign(rootEl.style, {
+          position: "fixed",
+          top: "56px",
+          left: "50%",
+          transform: "translateX(-50%)",
+          width: "calc(100vw - 28px)",
+          maxWidth: "440px",
+          zIndex: "2147483646",
+          background: "rgba(18, 18, 24, 0.95)",
+          backdropFilter: "blur(10px)",
+          webkitBackdropFilter: "blur(10px)",
+          border: "1px solid rgba(255,255,255,0.16)",
+          borderRadius: "16px",
+          padding: "13px 15px 11px",
+          boxShadow: "0 10px 34px rgba(0,0,0,0.5)",
+          color: "#ffffff",
+          fontFamily: "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif",
+          boxSizing: "border-box",
+          display: "none",
+          pointerEvents: "auto",
+          userSelect: "none"
+        });
+        const header = document.createElement("div");
+        Object.assign(header.style, { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" });
+        const leftBox = document.createElement("div");
+        Object.assign(leftBox.style, { display: "flex", alignItems: "center", gap: "8px", minWidth: "0", flex: "1" });
+        dotEl = document.createElement("span");
+        Object.assign(dotEl.style, { width: "10px", height: "10px", borderRadius: "50%", background: "#fe2c55", flexShrink: "0", display: "inline-block" });
+        titleEl = document.createElement("span");
+        Object.assign(titleEl.style, { fontSize: "15px", fontWeight: "700", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" });
+        leftBox.appendChild(dotEl);
+        leftBox.appendChild(titleEl);
+        const rightBox = document.createElement("div");
+        Object.assign(rightBox.style, { display: "flex", alignItems: "center", gap: "8px", flexShrink: "0" });
+        pctEl = document.createElement("span");
+        Object.assign(pctEl.style, { fontSize: "25px", fontWeight: "800", color: "#25f4ee", minWidth: "58px", textAlign: "right", lineHeight: "1" });
+        closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.textContent = "×";
+        Object.assign(closeBtn.style, { border: "0", background: "rgba(255,255,255,0.12)", color: "#fff", width: "24px", height: "24px", borderRadius: "50%", fontSize: "16px", lineHeight: "22px", padding: "0", cursor: "pointer" });
+        closeBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (state.active && onCancelFn) onCancelFn();
+          hide();
+        });
+        rightBox.appendChild(pctEl);
+        rightBox.appendChild(closeBtn);
+        header.appendChild(leftBox);
+        header.appendChild(rightBox);
+        trackEl = document.createElement("div");
+        Object.assign(trackEl.style, { height: "12px", background: "rgba(255,255,255,0.14)", borderRadius: "999px", overflow: "hidden", margin: "11px 0 9px", position: "relative" });
+        fillEl = document.createElement("div");
+        Object.assign(fillEl.style, { height: "100%", width: "0%", background: "linear-gradient(90deg, #fe2c55, #ff5e3a)", borderRadius: "999px", transition: "width 0.16s ease-out", position: "relative" });
+        trackEl.appendChild(fillEl);
+        const stats = document.createElement("div");
+        Object.assign(stats.style, { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px", fontSize: "12.5px", color: "rgba(255,255,255,0.88)" });
+        sizeEl = document.createElement("span");
+        speedEl = document.createElement("span");
+        Object.assign(speedEl.style, { color: "#25f4ee", fontWeight: "700" });
+        etaEl = document.createElement("span");
+        Object.assign(etaEl.style, { color: "rgba(255,255,255,0.75)" });
+        stats.appendChild(sizeEl);
+        stats.appendChild(speedEl);
+        stats.appendChild(etaEl);
+        const footer = document.createElement("div");
+        Object.assign(footer.style, { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "8px", gap: "8px" });
+        subEl = document.createElement("span");
+        Object.assign(subEl.style, { fontSize: "11.5px", color: "rgba(255,255,255,0.58)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" });
+        cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.textContent = "取消下载";
+        Object.assign(cancelBtn.style, { border: "1px solid rgba(255,255,255,0.25)", background: "rgba(255,255,255,0.08)", color: "#fff", borderRadius: "999px", padding: "4px 12px", fontSize: "12px", cursor: "pointer", flexShrink: "0" });
+        cancelBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (onCancelFn) {
+            cancelBtn.disabled = true;
+            cancelBtn.textContent = "取消中…";
+            onCancelFn();
+          }
+        });
+        footer.appendChild(subEl);
+        footer.appendChild(cancelBtn);
+        rootEl.appendChild(header);
+        rootEl.appendChild(trackEl);
+        rootEl.appendChild(stats);
+        rootEl.appendChild(footer);
+      }
+      const parent = document.fullscreenElement || document.body;
+      if (rootEl.parentNode !== parent) {
+        try {
+          parent.appendChild(rootEl);
+        } catch {
+          document.body.appendChild(rootEl);
+        }
+      }
+      if (typeof window !== "undefined" && !rootEl.__fsBound) {
+        rootEl.__fsBound = true;
+        document.addEventListener("fullscreenchange", () => {
+          if (rootEl && rootEl.style.display !== "none") ensureDom();
+        });
+      }
+      return true;
+    };
+    const renderNow = () => {
+      if (typeof document === "undefined") return;
+      if (!ensureDom()) return;
+      if (hideTimer && state.active) clearTimeout(hideTimer);
+      lastRenderTs = Date.now();
+      computePercent();
+      // 若已下载字节明显超过预估总大小（总量估算失真/重试叠加），自动切回不定进度，绝不假报 100%
+      const overshoot = state.active && state.total > 0 && state.loaded > state.total * 1.02;
+      const showIndet = state.indeterminate || overshoot;
+      rootEl.style.display = "block";
+      const isCancelledPhase = state.phase === "cancelled";
+      const isEndPhase = state.phase === "success" || state.phase === "error" || isCancelledPhase;
+      rootEl.style.borderColor = state.phase === "error" ? "rgba(254,44,85,0.7)" : isCancelledPhase ? "rgba(255,169,64,0.6)" : state.phase === "success" ? "rgba(37,244,238,0.6)" : "rgba(255,255,255,0.16)";
+      titleEl.textContent = state.title || "正在下载";
+      titleEl.title = state.message || state.title || "";
+      dotEl.style.background = state.phase === "error" ? "#ff4d4f" : isCancelledPhase ? "#ffa940" : state.phase === "success" ? "#25f4ee" : "#fe2c55";
+      dotEl.style.animation = state.active ? "dyDlPulse 1.2s infinite ease-in-out" : "none";
+      pctEl.textContent = state.phase === "error" ? "失败" : isCancelledPhase ? "已取消" : state.phase === "success" ? "100%" : showIndet ? "--%" : Math.floor(state.percent) + "%";
+      pctEl.style.fontSize = isCancelledPhase ? "20px" : "25px";
+      pctEl.style.color = state.phase === "error" ? "#ff4d4f" : isCancelledPhase ? "#ffa940" : "#25f4ee";
+      if (showIndet && !isEndPhase) {
+        fillEl.style.width = "36%";
+        fillEl.style.transition = "none";
+        fillEl.style.animation = "dyDlIndet 1.25s infinite linear";
+      } else {
+        fillEl.style.animation = "none";
+        fillEl.style.transition = "width 0.16s ease-out";
+        fillEl.style.width = (state.phase === "error" ? Math.max(4, state.percent) : state.phase === "success" ? 100 : state.percent) + "%";
+      }
+      fillEl.style.background = state.phase === "error" ? "#ff4d4f" : isCancelledPhase ? "#ffa940" : state.phase === "success" ? "linear-gradient(90deg,#25f4ee,#00b4d8)" : "linear-gradient(90deg, #fe2c55, #ff5e3a)";
+      if (isEndPhase) {
+        sizeEl.textContent = state.message || (state.phase === "success" ? "下载完成" : isCancelledPhase ? "已取消下载" : "下载失败");
+        sizeEl.style.color = state.phase === "success" ? "#25f4ee" : isCancelledPhase ? "#ffa940" : "#ff7875";
+        sizeEl.style.fontWeight = "700";
+        speedEl.textContent = "";
+        etaEl.textContent = state.total > 0 && state.phase === "success" ? formatBytesDl(state.total) : "";
+        subEl.textContent = state.phase === "success" ? "文件已保存到浏览器下载目录" : "可点击 × 关闭此提示";
+        subEl.style.color = "rgba(255,255,255,0.6)";
+      } else {
+        sizeEl.style.color = "rgba(255,255,255,0.88)";
+        sizeEl.style.fontWeight = "400";
+        sizeEl.textContent = state.total > 0 && !showIndet ? formatBytesDl(state.loaded) + " / " + formatBytesDl(state.total) : "已下载 " + formatBytesDl(state.loaded);
+        const sp = formatSpeedDl(state.speedBps);
+        speedEl.textContent = sp ? "⚡ " + sp : "⚡ 测速中…";
+        etaEl.textContent = !showIndet && state.total > 0 ? (state.speedBps > 32768 && state.loaded < state.total ? formatEtaDl((state.total - state.loaded) / state.speedBps) : "") : "计算中";
+        const parts = [];
+        if (state.threads > 1 && state.phase === "download") parts.push("⚡ " + state.threads + " 线程并发");
+        if (state.chunksTotal > 0) parts.push("已完成分片 " + state.chunksDone + "/" + state.chunksTotal);
+        subEl.textContent = parts.length ? parts.join(" · ") : "正在连接下载线路…";
+      }
+      cancelBtn.style.display = state.active ? "inline-block" : "none";
+      if (state.active) {
+        cancelBtn.disabled = false;
+        cancelBtn.textContent = "取消下载";
+      }
+    };
+    const scheduleRender = (force = false) => {
+      if (force) {
+        if (renderTimer) {
+          clearTimeout(renderTimer);
+          renderTimer = null;
+        }
+        renderNow();
+        return;
+      }
+      const elapsed = Date.now() - lastRenderTs;
+      if (elapsed >= 110) {
+        renderNow();
+      } else if (!renderTimer) {
+        renderTimer = setTimeout(() => {
+          renderTimer = null;
+          renderNow();
+        }, Math.max(20, 110 - elapsed));
+      }
+    };
+    const hide = () => {
+      clearTimers();
+      state.active = false;
+      state.phase = "idle";
+      onCancelFn = null;
+      if (rootEl) rootEl.style.display = "none";
+    };
+    const start = (info = {}) => {
+      clearTimers();
+      samples.length = 0;
+      state.active = true;
+      state.phase = info.phase || "prepare";
+      state.title = info.title || info.label || "正在准备下载";
+      state.loaded = Number(info.loaded || 0);
+      state.total = Number(info.total || 0);
+      state.speedBps = 0;
+      state.indeterminate = info.indeterminate !== undefined ? !!info.indeterminate : state.total <= 0;
+      state.threads = Number(info.threads || 0);
+      state.chunksDone = 0;
+      state.chunksTotal = Number(info.chunksTotal || 0);
+      state.message = "";
+      state.percent = 0;
+      onCancelFn = typeof info.onCancel === "function" ? info.onCancel : null;
+      pushSample(state.loaded);
+      scheduleRender(true);
+    };
+    const setStage = (text, opts = {}) => {
+      if (!state.active) {
+        start({ title: text, indeterminate: opts.indeterminate !== false, onCancel: opts.onCancel || null });
+        return;
+      }
+      state.title = text || state.title;
+      if (opts.indeterminate !== undefined) state.indeterminate = !!opts.indeterminate;
+      if (opts.threads !== undefined) state.threads = Number(opts.threads || 0);
+      scheduleRender(opts.force !== false);
+    };
+    const update = (info = {}) => {
+      if (!state.active) return;
+      if (info.title !== undefined) state.title = info.title;
+      if (info.loaded !== undefined) state.loaded = Number(info.loaded || 0);
+      if (info.total !== undefined) state.total = Number(info.total || 0);
+      if (info.indeterminate !== undefined) state.indeterminate = !!info.indeterminate;
+      if (info.threads !== undefined) state.threads = Number(info.threads || 0);
+      if (info.chunksDone !== undefined) state.chunksDone = Number(info.chunksDone || 0);
+      if (info.chunksTotal !== undefined) state.chunksTotal = Number(info.chunksTotal || 0);
+      if (state.phase === "prepare" && state.loaded > 0) state.phase = "download";
+      if (state.threads > 1 && state.phase === "prepare" && info.indeterminate === false) state.phase = "download";
+      pushSample(state.loaded);
+      scheduleRender(false);
+    };
+    const finishView = (phase, msg, autoHideMs) => {
+      if (renderTimer) {
+        clearTimeout(renderTimer);
+        renderTimer = null;
+      }
+      state.active = false;
+      state.phase = phase;
+      state.message = msg || (phase === "success" ? "下载完成" : phase === "cancelled" ? "已取消下载" : "下载失败");
+      if (phase === "cancelled") {
+        state.title = (state.title || "已取消下载").replace(/正在取消下载…?$/, "已取消下载");
+        state.indeterminate = false;
+      }
+      if (phase === "success") {
+        state.indeterminate = false;
+        state.percent = 100;
+        if (state.total > 0) state.loaded = state.total;
+      }
+      onCancelFn = null;
+      scheduleRender(true);
+      if (autoHideMs > 0) scheduleHide(autoHideMs);
+    };
+    return {
+      start,
+      setStage,
+      update,
+      success: (msg) => finishView("success", msg, 5200),
+      fail: (msg) => finishView("error", msg, 12e3),
+      cancel: (msg) => finishView("cancelled", msg || "已取消下载", 3500),
+      hide,
+      snapshot: () => ({ ...state, indeterminate: !!(state.indeterminate || (state.active && state.total > 0 && state.loaded > state.total * 1.02)) })
+    };
+  }
+  __name(createDownloadProgressPanel, "createDownloadProgressPanel");
   var _Downloader = class _Downloader {
+    constructor() {
+      this.progressPanel = null;
+    }
+    _get_progress_panel() {
+      if (!this.progressPanel && typeof document !== "undefined") {
+        this.progressPanel = createDownloadProgressPanel();
+      }
+      return this.progressPanel;
+    }
+    /** 供右下角 Via 大按钮等外部组件读取实时进度快照 */
+    get_progress_snapshot() {
+      return this.progressPanel ? this.progressPanel.snapshot() : { active: false, phase: "idle", percent: 0 };
+    }
+    /** 在正式下载开始前立即显示阶段提示（例如解析母版地址） */
+    set_stage(text) {
+      const panel = this._get_progress_panel();
+      if (panel) panel.setStage(text, { indeterminate: true });
+    }
+    /** 取消当前正在进行的下载任务（与进度面板“取消下载”按钮同一逻辑） */
+    cancel_active_download() {
+      if (this._activeTaskReporter) {
+        try {
+          this._activeTaskReporter.cancel();
+          return true;
+        } catch {
+        }
+      }
+      return false;
+    }
+    _get_threads() {
+      try {
+        const n = Number(Config.global.features.download_threads);
+        if (!Number.isFinite(n)) return 8;
+        return Math.max(1, Math.min(16, Math.round(n)));
+      } catch {
+        return 8;
+      }
+    }
+    _get_gm() {
+      try {
+        if (typeof GM_xmlhttpRequest === "function") return GM_xmlhttpRequest;
+        if (typeof GM !== "undefined" && typeof GM.xmlHttpRequest === "function") return GM.xmlHttpRequest.bind(GM);
+      } catch {
+      }
+      return null;
+    }
+    _make_abort_error() {
+      const e = new Error("已取消下载");
+      e.name = "AbortError";
+      e.cancelled = true;
+      return e;
+    }
+    _gm_header(rawHeaders, name) {
+      if (!rawHeaders) return "";
+      const re = new RegExp("(?:^|\\r?\\n)" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ":\\s*([^\\r\\n]+)", "i");
+      const m = String(rawHeaders).match(re);
+      return m ? m[1].trim() : "";
+    }
     /**
      * 获取请求头
      */
@@ -2036,25 +2485,833 @@ return (${body})`);
       return { filename, ext: determinedFileExt, isImage, isVideo, isWebP, headers, content_length, content_type, filename_base };
     }
     /**
-     * 预下载文件
-     *
-     * PS: 这一步其实没有下载，而是通过浏览器的缓存读取了
-     * PSS: 并且如果浏览器没有缓存，似乎会报错，因为server那边会校验cookie，我们没带上
+     * 通过 GM_xmlhttpRequest 请求（自动跨域），返回 Blob、状态码与响应头。
+     * 支持 Range 请求头、onDelta 增量字节回调、AbortSignal 取消与超时。
      */
+    async fetch_blob_via_gm(url, options = {}) {
+      const gm = this._get_gm();
+      if (!gm) return { ok: false, error_msg: "GM_xmlhttpRequest 不可用" };
+      if (options.signal && options.signal.aborted) return { ok: false, cancelled: true, error_msg: "已取消下载" };
+      return new Promise((resolve) => {
+        let done = false;
+        let handle = null;
+        let lastLoaded = 0;
+        const outerSignal = options.signal || null;
+        const onAbort = () => {
+          try {
+            if (handle && typeof handle.abort === "function") handle.abort();
+          } catch {
+          }
+          finish({ ok: false, cancelled: true, error_msg: "已取消下载" });
+        };
+        const finish = (r3) => {
+          if (done) return;
+          done = true;
+          if (outerSignal) outerSignal.removeEventListener("abort", onAbort);
+          resolve(r3);
+        };
+        // 仅取响应头模式：拿到 HTTP 状态与响应头后立即中止正文下载（用于绕开浏览器 CORS 对 Content-Range 的隐藏）
+        const tryHeaderOnly = (res) => {
+          if (!options.abortAfterHeaders || done || !res) return false;
+          const readyState = Number(res.readyState || 0);
+          if (readyState > 0 && readyState < 2) return false;
+          const status = Number(res.status || 0);
+          const rawHeaders = res.responseHeaders || "";
+          const hasGetter = typeof res.getResponseHeader === "function";
+          if (!status || (!rawHeaders && !hasGetter)) return false;
+          const getH = (name) => {
+            const v = rawHeaders ? this._gm_header(rawHeaders, name) : "";
+            if (v) return v;
+            if (hasGetter) {
+              try {
+                return res.getResponseHeader(name) || "";
+              } catch {
+              }
+            }
+            return "";
+          };
+          const clHeader = getH("content-length");
+          finish({
+            ok: status >= 200 && status < 300,
+            headersOnly: true,
+            status,
+            size: 0,
+            contentType: getH("content-type"),
+            contentRange: getH("content-range"),
+            contentLength: Number(clHeader || 0) || 0,
+            finalUrl: res.finalUrl || url,
+            viaGm: true,
+            error_msg: status >= 200 && status < 300 ? "" : "HTTP " + status
+          });
+          try {
+            if (handle && typeof handle.abort === "function") handle.abort();
+          } catch {
+          }
+          return true;
+        };
+        if (outerSignal) outerSignal.addEventListener("abort", onAbort, { once: true });
+        try {
+          handle = gm({
+            method: options.method || "GET",
+            url,
+            responseType: "arraybuffer",
+            timeout: options.timeout || 18e4,
+            headers: options.headers || {},
+            onreadystatechange: (res) => {
+              tryHeaderOnly(res);
+            },
+            onprogress: (ev) => {
+              if (done || !options.onDelta) return;
+              const l = Number(ev && ev.loaded || 0);
+              if (l > lastLoaded) {
+                const d = l - lastLoaded;
+                lastLoaded = l;
+                options.onDelta(d);
+              }
+            },
+            onload: async (res) => {
+              try {
+                if (done) return;
+                if (!res || res.status < 200 || res.status >= 300) {
+                  finish({ ok: false, status: res ? res.status : 0, error_msg: "HTTP " + (res ? res.status : 0) });
+                  return;
+                }
+                const raw = res.response;
+                const rawHeaders = res.responseHeaders || "";
+                const ct = this._gm_header(rawHeaders, "content-type") || "";
+                const clHeader = Number(this._gm_header(rawHeaders, "content-length") || 0) || 0;
+                if (typeof options.onMeta === "function") {
+                  try {
+                    options.onMeta({
+                      status: res.status,
+                      contentType: ct,
+                      contentRange: this._gm_header(rawHeaders, "content-range") || "",
+                      total: clHeader,
+                      finalUrl: res.finalUrl || url
+                    });
+                  } catch {
+                  }
+                }
+                let blob = null;
+                if (typeof Blob !== "undefined" && raw instanceof Blob) blob = ct ? new Blob([raw], { type: ct }) : raw;
+                else if (raw && typeof raw.byteLength === "number") blob = new Blob([raw], { type: ct });
+                else if (typeof raw === "string") blob = new Blob([raw], { type: ct });
+                if (!blob || !blob.size) {
+                  finish({ ok: false, status: res.status, error_msg: "GM 返回空内容" });
+                  return;
+                }
+                if (options.onDelta && blob.size > lastLoaded) {
+                  options.onDelta(blob.size - lastLoaded);
+                  lastLoaded = blob.size;
+                }
+                if (options.responseType === "text" || options.rawText) {
+                  let txt = "";
+                  if (typeof res.responseText === "string" && res.responseText) txt = res.responseText;
+                  else if (typeof raw === "string") txt = raw;
+                  else txt = await blob.text();
+                  finish({ ok: !!txt, text: txt, status: res.status, error_msg: txt ? "" : "GM 文本为空" });
+                  return;
+                }
+                finish({
+                  ok: true,
+                  blob,
+                  size: blob.size,
+                  status: res.status,
+                  contentType: blob.type || ct,
+                  contentRange: this._gm_header(rawHeaders, "content-range"),
+                  contentLength: clHeader || blob.size,
+                  finalUrl: res.finalUrl || url
+                });
+              } catch (e3) {
+                finish({ ok: false, error_msg: String(e3?.message || e3) });
+              }
+            },
+            onerror: () => finish({ ok: false, error_msg: "GM 请求网络错误" }),
+            ontimeout: () => finish({ ok: false, isTimeout: true, error_msg: "GM 请求超时" }),
+            onabort: () => finish({ ok: false, cancelled: !!(outerSignal && outerSignal.aborted), error_msg: "GM 请求已中止" })
+          });
+          // 防御同步回调场景：若请求在 gm() 返回句柄前就已完成头部阶段，确保底层请求也被中止
+          if (done && options.abortAfterHeaders && handle && typeof handle.abort === "function") {
+            try {
+              handle.abort();
+            } catch {
+            }
+          }
+        } catch (e3) {
+          finish({ ok: false, error_msg: String(e3?.message || e3) });
+        }
+      });
+    }
+    /**
+     * 原生 fetch 流式读取为 Blob（逐块回调增量字节，支持停滞超时、整体取消）。
+     * 注意：绝不中途 cancel 流，超时/出错通过 AbortController 中止；正常读完才关闭。
+     */
+    async _native_stream_blob(url, options = {}) {
+      const outerSignal = options.signal || null;
+      if (outerSignal && outerSignal.aborted) throw this._make_abort_error();
+      const headers = Object.assign({}, options.headers || {});
+      const localCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      let timedOut = false;
+      let onOuterAbort = null;
+      if (outerSignal && localCtrl) {
+        onOuterAbort = () => {
+          try {
+            localCtrl.abort();
+          } catch {
+          }
+        };
+        outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+      }
+      let timer = null;
+      const armTimer = (ms) => {
+        if (!localCtrl || !ms) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timedOut = true;
+          try {
+            localCtrl.abort();
+          } catch {
+          }
+        }, ms);
+      };
+      try {
+        armTimer(options.headerTimeout || 15e3);
+        const resp = await fetch(url, {
+          method: "GET",
+          headers,
+          credentials: "omit",
+          signal: localCtrl ? localCtrl.signal : undefined
+        });
+        if (!resp.ok) {
+          try {
+            await resp.text();
+          } catch {
+          }
+          const err = new Error("HTTP " + resp.status);
+          err.status = resp.status;
+          throw err;
+        }
+        const ct = resp.headers.get("content-type") || "";
+        const cr = resp.headers.get("content-range") || "";
+        const cl = Number(resp.headers.get("content-length") || 0) || 0;
+        if (options.onMeta) options.onMeta({ status: resp.status, contentType: ct, contentRange: cr, total: cl, finalUrl: resp.url || url });
+        const parts = [];
+        let received = 0;
+        if (resp.body && typeof resp.body.getReader === "function") {
+          const reader = resp.body.getReader();
+          armTimer(options.stallTimeout || 2e4);
+          while (true) {
+            if (outerSignal && outerSignal.aborted) throw this._make_abort_error();
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength) {
+              parts.push(value);
+              received += value.byteLength;
+              if (options.onDelta) options.onDelta(value.byteLength);
+              armTimer(options.stallTimeout || 2e4);
+            }
+          }
+        } else {
+          armTimer(options.stallTimeout || 2e4);
+          const ab = await resp.arrayBuffer();
+          received = ab.byteLength;
+          parts.push(new Uint8Array(ab));
+          if (options.onDelta) options.onDelta(received);
+        }
+        if (outerSignal && outerSignal.aborted) throw this._make_abort_error();
+        const blob = new Blob(parts, { type: ct || "application/octet-stream" });
+        return {
+          ok: true,
+          viaGm: false,
+          blob,
+          size: blob.size,
+          status: resp.status,
+          contentType: ct,
+          contentRange: cr,
+          contentLength: cl,
+          finalUrl: resp.url || url
+        };
+      } catch (e3) {
+        // 异常/超时退出时立即中止底层连接，避免旧连接仍在后台偷跑流量与重试/GM 抢占带宽
+        try {
+          if (localCtrl) localCtrl.abort();
+        } catch {
+        }
+        if (outerSignal && outerSignal.aborted) throw this._make_abort_error();
+        if (e3 && typeof e3 === "object" && !e3.status && timedOut) {
+          e3.isTimeout = true;
+          e3.error_msg = "下载连接超时";
+        }
+        throw e3;
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (outerSignal && onOuterAbort) outerSignal.removeEventListener("abort", onOuterAbort);
+      }
+    }
+    /**
+     * 统一下载一段字节（可带 Range），原生 fetch 失败（如跨域 CORS）时自动回退 GM_xmlhttpRequest。
+     * 返回 { ok, blob, size, status, contentType, contentRange, finalUrl, viaGm }，失败抛带 status 的 Error。
+     */
+    async _fetch_bytes_stream(url, options = {}) {
+      const outerSignal = options.signal || null;
+      if (outerSignal && outerSignal.aborted) throw this._make_abort_error();
+      const headers = Object.assign({}, options.headers || {});
+      if (typeof options.start === "number" && options.end !== undefined) {
+        headers["Range"] = "bytes=" + options.start + "-" + options.end;
+      }
+      let nativeErr = null;
+      let nativeReported = 0;
+      const trackNativeDelta = (d) => {
+        nativeReported += d;
+        if (options.onDelta) options.onDelta(d);
+      };
+      if (options.preferGm !== true && typeof fetch === "function") {
+        try {
+          const res = await this._native_stream_blob(url, {
+            headers,
+            signal: outerSignal,
+            headerTimeout: options.headerTimeout || 15e3,
+            stallTimeout: options.stallTimeout || 2e4,
+            onDelta: trackNativeDelta,
+            onMeta: options.onMeta
+          });
+          return res;
+        } catch (e3) {
+          // 外部 signal 中止（用户取消或并行任务内部止损中止）时直接抛取消，绝不再回退 GM 拉取
+          if (outerSignal && outerSignal.aborted) throw this._make_abort_error();
+          nativeErr = e3;
+        }
+      }
+      // GM 回退（处理跨域无 CORS 头或原生网络异常）
+      const gm = this._get_gm();
+      if (gm) {
+        // GM 会从头重新拉取本段，先把刚才 native 已累加的进度扣回，防止进度条虚增/翻倍
+        if (nativeReported > 0 && options.onDelta) {
+          try {
+            options.onDelta(-nativeReported);
+          } catch {
+          }
+        }
+        nativeReported = 0;
+        const gmRes = await this.fetch_blob_via_gm(url, {
+          method: "GET",
+          headers,
+          signal: outerSignal,
+          timeout: options.gmTimeout || 6e4,
+          onMeta: options.onMeta,
+          onDelta: options.onDelta
+        });
+        if (gmRes.ok) {
+          return Object.assign({ viaGm: true, contentLength: gmRes.size }, gmRes);
+        }
+        if (gmRes.cancelled || outerSignal && outerSignal.aborted) throw this._make_abort_error();
+        const err = new Error((nativeErr ? (nativeErr.message || String(nativeErr)) + " / " : "") + (gmRes.error_msg || "GM 下载失败"));
+        err.status = Number(gmRes.status || nativeErr?.status || 0) || 0;
+        throw err;
+      }
+      const err = new Error(nativeErr ? nativeErr.message || String(nativeErr) : "下载失败且无 GM 跨域可用");
+      err.status = Number(nativeErr?.status || 0) || 0;
+      err.isTimeout = !!nativeErr?.isTimeout;
+      throw err;
+    }
+    /**
+     * 探测下载地址：用 Range: bytes=0-0 一次性跟随 302 拿到最终签名直链、精确文件大小与 Range 支持情况。
+     * 关键边界：若返回 206 但浏览器 CORS 未暴露 Content-Range，res.contentLength 只是探测体长度（1 字节），
+     * 绝不能把它当文件总大小！此时用 GM 仅取响应头（读到头即中止，不拉正文）补齐 Content-Range，保住多线程能力。
+     * 若服务器忽略 Range 直接返回 200 整文件，则复用已下好的整文件（fullBlob），绝不重复下载。
+     */
+    async _probe_url(url, options = {}) {
+      const parseCrTotal = (cr) => {
+        const m = String(cr || "").match(/bytes\s+(\d+)\s*-\s*(\d+)\s*\/\s*(\d+)/i);
+        return m ? Number(m[3]) : 0;
+      };
+      const res = await this._fetch_bytes_stream(url, {
+        start: 0,
+        end: 0,
+        signal: options.signal || null,
+        headerTimeout: options.headerTimeout || 12e3,
+        stallTimeout: options.stallTimeout || 12e3,
+        gmTimeout: options.gmTimeout || 15e3,
+        onMeta: options.onMeta,
+        onDelta: options.onDelta || (() => {})
+      });
+      const totalFromCr = parseCrTotal(res.contentRange);
+      if (res.status === 206) {
+        if (totalFromCr > 1) {
+          return {
+            ok: true,
+            rangeSupported: true,
+            totalSize: totalFromCr,
+            finalUrl: res.finalUrl || url,
+            contentType: res.contentType || res.blob?.type || "",
+            viaGm: !!res.viaGm
+          };
+        }
+        const directUrl = res.finalUrl || url;
+        if (this._get_gm()) {
+          try {
+            const g = await this.fetch_blob_via_gm(directUrl, {
+              method: "GET",
+              headers: { Range: "bytes=0-0" },
+              signal: options.signal || null,
+              timeout: options.headerTimeout || 12e3,
+              abortAfterHeaders: true
+            });
+            const gmTotal = g ? parseCrTotal(g.contentRange) : 0;
+            if (g && g.ok && g.status === 206 && gmTotal > 1) {
+              return {
+                ok: true,
+                rangeSupported: true,
+                totalSize: gmTotal,
+                finalUrl: directUrl,
+                contentType: g.contentType || res.contentType || "",
+                viaGm: false,
+                probedViaGmHeaders: true
+              };
+            }
+          } catch (e3) {
+            if (options.signal && options.signal.aborted) throw this._make_abort_error();
+          }
+        }
+        // GM 也不可用或仍无 Content-Range：按“支持分段但总大小未知”处理，交给单流从完整 GET 的 Content-Length 获取真实大小
+        return {
+          ok: true,
+          rangeSupported: false,
+          totalSize: 0,
+          finalUrl: directUrl,
+          contentType: res.contentType || res.blob?.type || "",
+          viaGm: false
+        };
+      }
+      if ((res.status === 200 || res.size > 1) && res.size > 1) {
+        // 服务器不支持/忽略 Range，但整文件已经下到手里了，直接复用！
+        return {
+          ok: true,
+          rangeSupported: false,
+          fullBlob: res.blob,
+          totalSize: res.size,
+          finalUrl: res.finalUrl || url,
+          contentType: res.contentType || res.blob?.type || "",
+          viaGm: !!res.viaGm
+        };
+      }
+      // 异常小响应（如 200 但只回 1 字节）：绝不把 Content-Length: 1 当成文件总大小
+      return {
+        ok: true,
+        rangeSupported: false,
+        totalSize: 0,
+        finalUrl: res.finalUrl || url,
+        contentType: res.contentType || res.blob?.type || "",
+        viaGm: !!res.viaGm
+      };
+    }
+    /**
+     * 多线程 Range 分段并发下载（动态任务队列抢分片，快线程自动多拿分片，避免慢尾巴）。
+     * 每个分片独立超时、最多重试 4 次；遇到 401/403 自动重新探测刷新签名直链；
+     * 失败时中止其余在途分片并返回失败，由上层无缝回退单流下载。
+     */
+    async _download_parallel_ranges(params) {
+      const { originalUrl, initialFinalUrl, totalSize, contentType, threads, signal: outerSignal, reporter } = params;
+      let finalUrl = initialFinalUrl || originalUrl;
+      const targetThreads = Math.max(2, Math.min(16, Number(threads) || 8));
+      let chunkSize = Math.ceil(totalSize / (targetThreads * 3));
+      chunkSize = Math.max(512 * 1024, Math.min(2 * 1024 * 1024, chunkSize));
+      if (Math.ceil(totalSize / chunkSize) > 200) chunkSize = Math.ceil(totalSize / 200);
+      const tasks = [];
+      for (let s = 0; s < totalSize; s += chunkSize) {
+        const e = Math.min(totalSize - 1, s + chunkSize - 1);
+        tasks.push({ index: tasks.length, start: s, end: e, len: e - s + 1 });
+      }
+      if (tasks.length < 2) return { ok: false, error_msg: "分片数不足" };
+      const parts = new Array(tasks.length);
+      const chunkLoaded = new Array(tasks.length).fill(0);
+      let nextIndex = 0;
+      let completedCount = 0;
+      let failedError = null;
+      let fullBlobResult = null;
+      let lastReportMs = 0;
+      let reportTimer = null;
+      let refreshPromise = null;
+      let lastRefreshTs = 0;
+      const parCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const workerSignal = parCtrl ? parCtrl.signal : outerSignal;
+      let onOuterAbort = null;
+      if (outerSignal && parCtrl) {
+        onOuterAbort = () => {
+          try {
+            parCtrl.abort();
+          } catch {
+          }
+        };
+        if (outerSignal.aborted) onOuterAbort();
+        else outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+      }
+      const calcLoaded = () => {
+        let sum = 0;
+        for (let i = 0; i < chunkLoaded.length; i++) sum += chunkLoaded[i];
+        return sum;
+      };
+      const reportNow = () => {
+        if (reportTimer) {
+          clearTimeout(reportTimer);
+          reportTimer = null;
+        }
+        lastReportMs = Date.now();
+        reporter?.updateBytes({
+          loaded: calcLoaded(),
+          total: totalSize,
+          threads: targetThreads,
+          chunksDone: completedCount,
+          chunksTotal: tasks.length,
+          labelSuffix: " · " + targetThreads + "线程"
+        });
+      };
+      const reportThrottled = () => {
+        const now = Date.now();
+        if (now - lastReportMs >= 90) {
+          reportNow();
+        } else if (!reportTimer) {
+          reportTimer = setTimeout(() => {
+            reportTimer = null;
+            if (!failedError && !fullBlobResult) {
+              lastReportMs = Date.now();
+              reporter?.updateBytes({
+                loaded: calcLoaded(),
+                total: totalSize,
+                threads: targetThreads,
+                chunksDone: completedCount,
+                chunksTotal: tasks.length
+              });
+            }
+          }, 95);
+        }
+      };
+      const sleepAbortable = (ms) => new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(t);
+          if (outerSignal) outerSignal.removeEventListener("abort", done);
+          resolve();
+        };
+        const t = setTimeout(done, ms);
+        if (outerSignal) {
+          if (outerSignal.aborted) return done();
+          outerSignal.addEventListener("abort", done, { once: true });
+        }
+      });
+      const refreshDirectUrl = async () => {
+        if (refreshPromise) return refreshPromise;
+        if (Date.now() - lastRefreshTs < 1200) return finalUrl;
+        lastRefreshTs = Date.now();
+        refreshPromise = (async () => {
+          try {
+            const p = await this._probe_url(originalUrl, { signal: workerSignal, onDelta: () => {}, headerTimeout: 8e3, gmTimeout: 1e4 });
+            if (p && p.rangeSupported && p.finalUrl && (!p.totalSize || p.totalSize === totalSize)) {
+              finalUrl = p.finalUrl;
+            }
+          } catch {
+          }
+          return finalUrl;
+        })();
+        try {
+          await refreshPromise;
+        } finally {
+          refreshPromise = null;
+        }
+        return finalUrl;
+      };
+      const worker = async () => {
+        while (!failedError && !fullBlobResult) {
+          if (outerSignal && outerSignal.aborted) break;
+          const t = tasks[nextIndex++];
+          if (!t) break;
+          let ok = false;
+          for (let attempt = 1; attempt <= 4 && !failedError && !fullBlobResult; attempt++) {
+            if ((outerSignal && outerSignal.aborted) || (workerSignal && workerSignal.aborted)) break;
+            let attemptLoaded = 0;
+            chunkLoaded[t.index] = 0;
+            try {
+              // 始终优先直连已解析的 CDN 直链（CORS * + 流式进度），失败内部自动 GM
+              const res = await this._fetch_bytes_stream(finalUrl, {
+                start: t.start,
+                end: t.end,
+                signal: workerSignal,
+                headerTimeout: 1e4,
+                stallTimeout: 12e3,
+                gmTimeout: 45e3,
+                onDelta: (d) => {
+                  attemptLoaded = Math.max(0, attemptLoaded + d);
+                  chunkLoaded[t.index] = attemptLoaded;
+                  reportThrottled();
+                }
+              });
+              if (res.status === 200) {
+                if (res.size === totalSize) {
+                  // 服务器忽略 Range 返回了完整文件，直接使用整个结果！
+                  fullBlobResult = res.blob;
+                  if (parCtrl) {
+                    try {
+                      parCtrl.abort();
+                    } catch {
+                    }
+                  }
+                  return;
+                }
+                throw Object.assign(new Error("服务器忽略了分段请求"), { rangeIgnored: true });
+              }
+              if (res.status !== 206 || res.size !== t.len) {
+                const chkErr = new Error("分片校验失败 status=" + res.status + " size=" + res.size + " 期望=" + t.len);
+                chkErr.status = res.status;
+                throw chkErr;
+              }
+              parts[t.index] = res.blob;
+              chunkLoaded[t.index] = t.len;
+              completedCount++;
+              reportNow();
+              ok = true;
+              break;
+            } catch (e3) {
+              chunkLoaded[t.index] = 0;
+              if (outerSignal && outerSignal.aborted) break;
+              if (workerSignal && workerSignal.aborted && (failedError || fullBlobResult)) break;
+              throttledReportSafe();
+              const st = Number(e3?.status || 0);
+              if (st === 401 || st === 403 || st === 404 || st === 429) {
+                await refreshDirectUrl();
+              }
+              if (attempt < 4 && !failedError && !fullBlobResult) {
+                await sleepAbortable(300 * attempt);
+              }
+            }
+          }
+          if (!ok && !failedError && !fullBlobResult && !(outerSignal && outerSignal.aborted)) {
+            failedError = new Error("分片下载重试多次失败");
+            if (parCtrl) {
+              try {
+                parCtrl.abort();
+              } catch {
+              }
+            }
+          }
+        }
+      };
+      const throttledReportSafe = () => {
+        try {
+          reportThrottled();
+        } catch {
+        }
+      };
+      reporter?.startParallel?.({ total: totalSize, threads: Math.min(targetThreads, tasks.length), chunksTotal: tasks.length });
+      try {
+        await Promise.all(Array.from({ length: Math.min(targetThreads, tasks.length) }, () => worker()));
+      } finally {
+        if (reportTimer) {
+          clearTimeout(reportTimer);
+          reportTimer = null;
+        }
+        if (outerSignal && onOuterAbort && parCtrl) outerSignal.removeEventListener("abort", onOuterAbort);
+      }
+      if (outerSignal && outerSignal.aborted) {
+        return { ok: false, aborted: true, error_msg: "已取消下载", lastDirectUrl: finalUrl };
+      }
+      if (fullBlobResult && fullBlobResult.size === totalSize) {
+        reporter?.updateBytes({ loaded: totalSize, total: totalSize, chunksDone: tasks.length, chunksTotal: tasks.length });
+        return { ok: true, blob: fullBlobResult, finalUrl };
+      }
+      if (!failedError) {
+        const blob = new Blob(parts, { type: contentType || "video/mp4" });
+        if (blob.size === totalSize) {
+          reporter?.updateBytes({ loaded: totalSize, total: totalSize, chunksDone: tasks.length, chunksTotal: tasks.length });
+          return { ok: true, blob, finalUrl };
+        }
+        failedError = new Error("合并后字节数不一致: " + blob.size + "/" + totalSize);
+      }
+      console.warn("[dy-dl] 多线程分段下载未完整完成，回退单流:", failedError.message);
+      return { ok: false, error_msg: failedError.message, lastDirectUrl: finalUrl };
+    }
+    /**
+     * 单流流式下载（带实时进度、停滞超时、原生失败自动 GM 回退）
+     */
+    async _download_single_blob(url, totalHint, contentType, options = {}) {
+      let loadedSoFar = 0;
+      // 不信任探测阶段传来的过小提示（例如把 1 字节探测体长度误当总大小）；真实 GET 的 Content-Length 一到立即覆盖
+      let knownTotal = Number(totalHint || 0) >= 1024 ? Number(totalHint) : 0;
+      const reportProgress = () => {
+        options.reporter?.updateBytes({
+          loaded: loadedSoFar,
+          total: knownTotal > 0 ? knownTotal : 0,
+          indeterminate: knownTotal <= 0,
+          threads: 1,
+          chunksDone: 0,
+          chunksTotal: 0
+        });
+      };
+      try {
+        const res = await this._fetch_bytes_stream(url, {
+          signal: options.signal || null,
+          headerTimeout: options.headerTimeout || 2e4,
+          stallTimeout: options.stallTimeout || 25e3,
+          gmTimeout: 18e4,
+          onMeta: (m) => {
+            // Content-Length 是 CORS 安全响应头，完整 GET 的 m.total 就是真实文件大小，必须优先于 totalHint
+            const crMatch = String(m.contentRange || "").match(/\/\s*(\d+)/);
+            if (m.status === 206 && crMatch && Number(crMatch[1]) > 0) knownTotal = Number(crMatch[1]);
+            else if (m.total > 0) knownTotal = m.total;
+            reportProgress();
+            options.onContentType && options.onContentType(m.contentType);
+          },
+          onDelta: (d) => {
+            loadedSoFar = Math.max(0, loadedSoFar + d);
+            reportProgress();
+          }
+        });
+        knownTotal = res.size || knownTotal;
+        reportProgress();
+        return { ok: true, blob: res.blob, contentType: res.contentType || contentType || res.blob.type || "" };
+      } catch (e3) {
+        if (e3?.cancelled || options.signal && options.signal.aborted) {
+          return { ok: false, aborted: true, error_msg: "已取消下载" };
+        }
+        return { ok: false, error_msg: String(e3?.message || e3 || "下载失败") };
+      }
+    }
+    async inspect_video_blob(blob) {
+      if (!blob || typeof blob.size !== "number" || blob.size < 4096) {
+        return { ok: false, ext: null, reason: "文件过小（非有效视频）" };
+      }
+      try {
+        const head = new Uint8Array(await blob.slice(0, 32).arrayBuffer());
+        if (head[4] === 102 && head[5] === 116 && head[6] === 121 && head[7] === 112) {
+          const brand = String.fromCharCode(head[8], head[9], head[10], head[11]);
+          return { ok: true, ext: brand.startsWith("qt") ? "mov" : "mp4", reason: "" };
+        }
+        if (head[0] === 26 && head[1] === 69 && head[2] === 223 && head[3] === 163) {
+          return { ok: true, ext: null, reason: "" };
+        }
+        if (head[0] === 71) return { ok: true, ext: null, reason: "" };
+        return { ok: false, ext: null, reason: "返回内容不是视频文件" };
+      } catch (e3) {
+        return { ok: true, ext: null, reason: "" };
+      }
+    }
+    fix_video_ext(filename, videoCheck) {
+      if (videoCheck && videoCheck.ext === "mov" && /\.mp4$/i.test(filename)) {
+        return filename.replace(/\.mp4$/i, ".mov");
+      }
+      return filename;
+    }
     async prepare_download_file(dl_url, filename_input = "", options = {}) {
       const meta = await this.prepare_filename(dl_url, filename_input, options);
-      const response = await fetch(dl_url);
-      if (!response.ok) {
-        return { ok: false, error_msg: "Failed to fetch the file: " + response.status };
+      let url = dl_url;
+      if (url.startsWith("//")) url = window.location.protocol + url;
+      const signal = options.signal || null;
+      const reporter = options.progressReporter || null;
+      let contentTypeFallback = meta.content_type || "";
+      if (options.mediaType !== "video") {
+        reporter?.begin({ total: Number(meta.content_length || 0) || 0, indeterminate: !Number(meta.content_length || 0) });
+        const imgRes = await this._download_single_blob(url, Number(meta.content_length || 0) || 0, contentTypeFallback, {
+          signal,
+          reporter,
+          onContentType: (ct) => {
+            if (ct) contentTypeFallback = ct;
+          }
+        });
+        if (!imgRes.ok) {
+          return { ok: false, aborted: !!imgRes.aborted, error_msg: imgRes.error_msg || "下载失败" };
+        }
+        return {
+          blob: imgRes.blob,
+          filename: meta.filename,
+          filename_base: meta.filename_base,
+          isImage: meta.isImage,
+          isWebP: meta.isWebP,
+          content_type: imgRes.contentType || contentTypeFallback,
+          fileExt: meta.ext,
+          ok: true
+        };
       }
-      const blob = await response.blob();
+      // 视频：1) 1 字节 Range 探测解析 302 + 获取大小与分段能力 2) 多线程分段或单流直下
+      reporter?.begin({ total: 0, indeterminate: true });
+      const threads = this._get_threads();
+      let probe = null;
+      let directRangeRejectedBlob = null;
+      try {
+        probe = await this._probe_url(url, {
+          signal,
+          headerTimeout: 12e3,
+          gmTimeout: 15e3,
+          onMeta: (m) => reporter?.probeMeta?.(m),
+          onDelta: (d) => reporter?.probeDelta?.(d)
+        });
+      } catch (e3) {
+        if (signal && signal.aborted || e3?.cancelled) return { ok: false, aborted: true, error_msg: "已取消下载" };
+        // 部分 CDN 边缘节点拒绝一切 Range 请求（含 bytes=0-0 探测）但允许普通整文件 GET：自动回退整文件直连而不是直接判死该地址
+        const st = Number(e3?.status || 0);
+        if (st === 403 || st === 405 || st === 416) {
+          reporter?.stage("当前节点拒绝分段探测，尝试整文件直连…", { indeterminate: true });
+          const directSingle = await this._download_single_blob(url, 0, contentTypeFallback, { signal, reporter });
+          if (!directSingle.ok) return { ok: false, aborted: !!directSingle.aborted, error_msg: directSingle.error_msg || ("解析下载地址失败: HTTP " + st) };
+          directRangeRejectedBlob = directSingle.blob;
+        } else {
+          return { ok: false, error_msg: "解析下载地址失败: " + (e3?.message || e3 || "未知错误") };
+        }
+      }
+      if (signal && signal.aborted) return { ok: false, aborted: true, error_msg: "已取消下载" };
+      const contentType = probe?.contentType || contentTypeFallback || "video/mp4";
+      const sizeHint = probe && probe.totalSize >= 1024 ? probe.totalSize : 0;
+      let blob = null;
+      if (directRangeRejectedBlob) {
+        blob = directRangeRejectedBlob;
+        reporter?.updateBytes({ loaded: blob.size, total: sizeHint > 0 ? sizeHint : blob.size, indeterminate: false, threads: 1, chunksDone: 0, chunksTotal: 0 });
+      } else if (probe.fullBlob) {
+        blob = probe.fullBlob;
+        reporter?.updateBytes({ loaded: blob.size, total: blob.size, indeterminate: false, threads: 1, chunksDone: 0, chunksTotal: 0 });
+      } else if (threads > 1 && probe.rangeSupported && probe.totalSize >= 512 * 1024) {
+        reporter?.stage(("多线程下载中（" + threads + "线程）"), { indeterminate: false });
+        const par = await this._download_parallel_ranges({
+          originalUrl: url,
+          initialFinalUrl: probe.finalUrl,
+          totalSize: probe.totalSize,
+          contentType,
+          threads,
+          signal,
+          reporter
+        });
+        if (par.ok && par.blob) {
+          blob = par.blob;
+        } else if (par.aborted || signal && signal.aborted) {
+          return { ok: false, aborted: true, error_msg: "已取消下载" };
+        } else {
+          reporter?.stage("分段并发受阻，已自动切换单流下载…", { indeterminate: false });
+          const single = await this._download_single_blob(par.lastDirectUrl || probe.finalUrl || url, sizeHint, contentType, { signal, reporter });
+          if (!single.ok) {
+            // 直链单流也失败时，回退原始调度地址再试一次
+            const single2 = signal?.aborted ? { ok: false } : await this._download_single_blob(url, sizeHint, contentType, { signal, reporter });
+            if (!single2.ok) return { ok: false, error_msg: single.error_msg || single2.error_msg || "下载失败" };
+            blob = single2.blob;
+          } else {
+            blob = single.blob;
+          }
+        }
+      } else {
+        // 用户选择单线程、文件较小或服务器不支持 Range：用已解析的直链做单流流式下载（带进度条与速度）
+        reporter?.stage(threads <= 1 ? "单线程流式下载中…" : "开始流式下载…", { indeterminate: !(sizeHint > 0) });
+        const single = await this._download_single_blob(probe.finalUrl || url, sizeHint, contentType, { signal, reporter });
+        if (!single.ok) {
+          const single2 = !single.aborted && probe.finalUrl && probe.finalUrl !== url ? await this._download_single_blob(url, sizeHint, contentType, { signal, reporter }) : single;
+          if (!single2.ok) return { ok: false, aborted: !!single2.aborted, error_msg: single2.error_msg || "下载失败" };
+          blob = single2.blob;
+        } else {
+          blob = single.blob;
+        }
+      }
+      if (!blob || !blob.size) return { ok: false, error_msg: "下载内容为空" };
       return {
         blob,
         filename: meta.filename,
         filename_base: meta.filename_base,
         isImage: meta.isImage,
         isWebP: meta.isWebP,
-        content_type: meta.content_type,
+        content_type: contentType,
         fileExt: meta.ext,
         ok: true
       };
@@ -2084,21 +3341,27 @@ return (${body})`);
       return { blob };
     }
     /**
-     * 使用浏览器下载数据
-     *
-     * 下载文件流程:
-     * 1. 预下载为 blob，读取元信息
-     * 2. 如果是 webp 图片，尝试转为 png 图片
-     * 3. 下载 blob
+     * 使用浏览器下载数据（预下载 blob -> 校验/后处理 -> 按需保存）
      */
     async download_using_browser(url, filename_input, options = {}) {
       let blob;
       let filename;
       try {
         const result = await this.prepare_download_file(url, filename_input, options);
-        if (!result.ok) return { ok: false, error_msg: result.error_msg || "预下载失败" };
+        if (!result.ok) return { ok: false, aborted: !!result.aborted, error_msg: result.error_msg || "预下载失败" };
         filename = result.filename;
         blob = result.blob;
+        let videoCheck = null;
+        if (options.mediaType === "video") {
+          videoCheck = await this.inspect_video_blob(blob);
+          if (!videoCheck.ok) {
+            return { ok: false, error_msg: videoCheck.reason || "无效视频内容" };
+          }
+          filename = this.fix_video_ext(filename, videoCheck);
+        }
+        if (options.deferSave) {
+          return { ok: true, error_msg: "", blob, filename, filename_base: result.filename_base, content_type: result.content_type, isImage: result.isImage, isWebP: result.isWebP, blobSize: blob?.size || 0, videoCheck };
+        }
         const { blob: new_blob, outputType } = await this.download_postprocess(blob, result.content_type ?? "", {
           isImage: result.isImage,
           isWebP: result.isWebP
@@ -2109,12 +3372,12 @@ return (${body})`);
         else if (outputType === "image/webp") filename = result.filename_base + ".webp";
       } catch (error) {
         console.error("[dy-dl]预下载异常", error);
-        return { ok: false, error_msg: "预下载异常" };
+        return { ok: false, error_msg: "预下载异常: " + (error?.message || error) };
       }
       if (blob && filename) {
         try {
           await this.download_blob(blob, filename);
-          return { ok: true, error_msg: "" };
+          return { ok: true, error_msg: "", blobSize: blob.size || 0, savedSize: blob.size || 0, savedFilename: filename };
         } catch (error) {
           console.error("[dy-dl]下载blob失败", error);
           return { ok: false, error_msg: "下载失败" };
@@ -2129,21 +3392,226 @@ return (${body})`);
       return this.download_using_browser(url, filename_input, options);
     }
     /**
+     * 创建一次逻辑下载任务的进度会话（跨候选地址共用进度面板与取消控制器）
+     */
+    _create_task_reporter(options) {
+      const panel = this._get_progress_panel();
+      const outerCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const isVideo = options.mediaType === "video";
+      const labelBase = options.progressLabel || (isVideo ? "原画视频" : "图片");
+      const prefix = options.statusPrefix ? String(options.statusPrefix).trim() + " " : "";
+      let totalKnown = 0;
+      let probeBytes = 0;
+      let parallelMode = false;
+      let cancelled = false;
+      const signal = outerCtrl ? outerCtrl.signal : null;
+      const self = this;
+      return {
+        get signal() {
+          return signal;
+        },
+        get cancelled() {
+          return cancelled;
+        },
+        cancel() {
+          if (cancelled) return;
+          cancelled = true;
+          try {
+            outerCtrl && outerCtrl.abort();
+          } catch {
+          }
+          if (panel) panel.setStage(prefix + "正在取消下载…", { indeterminate: true });
+        },
+        begin(info = {}) {
+          parallelMode = false;
+          probeBytes = 0;
+          const t = Number(info.total || 0);
+          totalKnown = t >= 1024 ? t : 0;
+          if (panel) {
+            panel.start({
+              title: prefix + labelBase,
+              loaded: 0,
+              total: totalKnown,
+              indeterminate: info.indeterminate !== undefined ? !!info.indeterminate : totalKnown <= 0,
+              threads: info.threads || 0,
+              onCancel: () => this.cancel()
+            });
+          }
+        },
+        stage(text, opts = {}) {
+          if (panel) panel.setStage(prefix + text, opts);
+        },
+        probeMeta(info = {}) {
+          const t = Number(info.total || 0);
+          if (t >= 1024 && !parallelMode) {
+            totalKnown = t;
+            if (panel && probeBytes > 0) panel.update({ loaded: probeBytes, total: totalKnown, indeterminate: false });
+          }
+        },
+        probeDelta(d) {
+          probeBytes = Math.max(0, probeBytes + d);
+          // 若探测时服务器直接回 200 整文件，实时展示单流下载进度
+          if (probeBytes > 32768 && panel && !parallelMode) {
+            panel.update({ loaded: probeBytes, total: totalKnown > 0 ? totalKnown : 0, indeterminate: totalKnown <= 0 });
+          }
+        },
+        startParallel(info = {}) {
+          parallelMode = true;
+          totalKnown = Number(info.total || totalKnown || 0);
+          if (panel) {
+            panel.update({
+              title: prefix + labelBase + "（" + (info.threads || 0) + "线程并发）",
+              loaded: 0,
+              total: totalKnown,
+              indeterminate: false,
+              threads: info.threads || 0,
+              chunksDone: 0,
+              chunksTotal: info.chunksTotal || 0
+            });
+            panel.setStage(prefix + labelBase + "（" + (info.threads || 0) + "线程并发）", { indeterminate: false, threads: info.threads || 0 });
+          }
+        },
+        updateBytes(info = {}) {
+          parallelMode = true;
+          if (info.total !== undefined && info.total !== null) {
+            const t = Number(info.total || 0);
+            totalKnown = t >= 1024 ? t : 0;
+          }
+          if (panel) {
+            panel.update({
+              loaded: Math.max(0, Number(info.loaded || 0)),
+              total: totalKnown,
+              indeterminate: info.indeterminate !== undefined ? !!info.indeterminate : totalKnown <= 0,
+              threads: info.threads,
+              chunksDone: info.chunksDone,
+              chunksTotal: info.chunksTotal
+            });
+          }
+        },
+        success(text) {
+          if (panel) panel.success(prefix + (text || "下载完成"));
+        },
+        fail(text) {
+          if (panel) panel.fail(prefix + (text || "下载失败"));
+        },
+        cancelView(text) {
+          if (panel) {
+            if (typeof panel.cancel === "function") panel.cancel(prefix + (text || "已取消下载"));
+            else panel.fail(prefix + (text || "已取消下载"));
+          }
+        },
+        hide() {
+          if (panel) panel.hide();
+        }
+      };
+    }
+    /**
      * 下载文件，根据所有 url 逐一尝试下载
+     * 视频任务会校验文件头魔数（拦截 HTML/JSON 防盗链页），支持多线程分段与 ratio=default 母版；
+     * 全程延迟落盘，确定最终文件后只保存一次，并返回实际字节数 savedSize。
      */
     async download_file_with_error(source, filename_input = "", fallback_src = [], options = {}) {
       let url_sources = [source, ...fallback_src].filter((x2) => typeof x2 === "string" && x2.length > 0);
       url_sources = Array.from(new Set(url_sources));
-      let error_msg = "";
-      for (const url of url_sources) {
-        const r3 = await this.download_one_url(url, filename_input, options);
-        error_msg = error_msg || r3.error_msg;
-        if (r3.ok) return { ok: true, error_msg: "" };
+      const taskReporter = options.progressReporter || this._create_task_reporter(options);
+      const ownReporter = !options.progressReporter;
+      this._activeTaskReporter = taskReporter;
+      try {
+        taskReporter.begin?.({ total: 0, indeterminate: true });
+        const expectedSize = Number(options.expectedVideoSize || 0);
+        const minBytes = Number(options.minVideoBytes || 128 * 1024);
+        let error_msg = "";
+        let best = null;
+        let fetched = 0;
+        let attempts = 0;
+        const isCancelled = (r3) => !!(taskReporter.cancelled || r3 && r3.aborted);
+        const saveAndReturn = async (item) => {
+          let outBlob = item.blob;
+          let outName = item.filename;
+          try {
+            const pp = await this.download_postprocess(outBlob, item.content_type || outBlob.type || "", { isImage: item.isImage, isWebP: item.isWebP });
+            if (pp && pp.blob) outBlob = pp.blob;
+            if (pp && pp.outputType === "image/png") outName = item.filename_base + ".png";
+            else if (pp && pp.outputType === "image/jpeg") outName = item.filename_base + ".jpeg";
+            else if (pp && pp.outputType === "image/webp") outName = item.filename_base + ".webp";
+          } catch (e3) {
+            console.warn("[dy-dl] 下载后处理异常，保存原始文件:", e3);
+          }
+          await this.download_blob(outBlob, outName);
+          if (ownReporter || !options.deferPanelFinish) {
+            taskReporter.success("下载完成 · 已保存 " + formatBytesDl(outBlob.size || 0));
+          }
+          return { ok: true, error_msg: "", savedSize: outBlob.size || 0, savedFilename: outName };
+        };
+        for (const url of url_sources) {
+          if (isCancelled()) break;
+          if (attempts >= 18) break;
+          attempts++;
+          if (attempts > 1) {
+            taskReporter.stage("切换备用线路 (" + attempts + ")…", { indeterminate: true });
+          }
+          let r3;
+          try {
+            r3 = await this.download_one_url(url, filename_input, {
+              ...options,
+              deferSave: true,
+              progressReporter: taskReporter,
+              signal: taskReporter.signal
+            });
+          } catch (e3) {
+            r3 = { ok: false, error_msg: String(e3?.message || e3) };
+          }
+          if (isCancelled(r3)) break;
+          if (!r3.ok || !r3.blob) {
+            error_msg = error_msg || r3.error_msg || "下载失败";
+            console.warn("[dy-dl] 候选地址下载失败，尝试下一个:", (r3.error_msg || "").slice(0, 80));
+            continue;
+          }
+          fetched++;
+          const size = r3.blob.size || 0;
+          if (!best || size > (best.blobSize || 0)) best = { ...r3, blobSize: size, url };
+          const isMasterUrl = /[?&]ratio=default(?:&|$)/.test(url);
+          if (isMasterUrl) {
+            const meetsExpected = expectedSize <= 0 || size >= expectedSize * 0.9;
+            if (size >= minBytes && meetsExpected) {
+              console.log("[dy-dl] 原画母版下载成功:", size, "字节");
+              return await saveAndReturn(r3);
+            }
+            console.warn("[dy-dl] ratio=default 返回体积未达目标，继续尝试其他高码率候选:", size, expectedSize > 0 ? "期望约:" + expectedSize : "");
+            continue;
+          }
+          if (options.mediaType !== "video") {
+            return await saveAndReturn(r3);
+          }
+          if (expectedSize > 0) {
+            if (size >= expectedSize * 0.9) {
+              console.log("[dy-dl] 转码档位字节数核对达标:", size, "期望:", expectedSize);
+              return await saveAndReturn(r3);
+            }
+            console.warn("[dy-dl] 当前地址文件偏小，继续尝试下一个候选:", size, "期望约:", expectedSize);
+            if (fetched >= 3) break;
+          } else {
+            return await saveAndReturn(r3);
+          }
+        }
+        if (isCancelled()) {
+          if (typeof taskReporter.cancelView === "function") taskReporter.cancelView("已取消下载");
+          else taskReporter.fail("已取消下载");
+          return { ok: false, cancelled: true, error_msg: "已取消下载" };
+        }
+        if (best && best.blob) {
+          console.warn("[dy-dl] 已保存候选中体积最大的有效视频文件:", best.blobSize);
+          return await saveAndReturn(best);
+        }
+        taskReporter.fail(error_msg || "所有候选地址均下载失败");
+        if (!options.silent) {
+          alert(error_msg && url_sources.length === 1 ? error_msg : "[dy-dl]所有尝试下载都失败，请刷新重试");
+        }
+        return { ok: false, error_msg: error_msg || "下载失败" };
+    
+      } finally {
+        if (this._activeTaskReporter === taskReporter) this._activeTaskReporter = null;
       }
-      if (!options.silent) {
-        alert(error_msg && url_sources.length === 1 ? error_msg : "[dy-dl]所有尝试下载都失败，请刷新重试");
-      }
-      return { ok: false, error_msg };
     }
     async download_file(source, filename_input = "", fallback_src = [], options = {}) {
       return (await this.download_file_with_error(source, filename_input, fallback_src, options)).ok;
@@ -2593,6 +4061,131 @@ return (${body})`);
   }
   __name(subscribePlayer, "subscribePlayer");
 
+  // 被动嗅探页面自身 /aweme/ 接口响应中的原始 video 数据（含完整 bit_rate 列表）。
+  // 只读缓存，不修改响应、不自行构造带签名的接口请求；任何异常均静默忽略，不影响播放。
+  const __dyVideoSniffStore = /* @__PURE__ */ new Map();
+  function __dyCacheVideo(awemeId, video) {
+    if (!awemeId || !video || typeof video !== "object") return;
+    const hasList = Array.isArray(video.bit_rate) && video.bit_rate.length > 0 || Array.isArray(video.bitRateList) && video.bitRateList.length > 0;
+    if (!hasList) return;
+    const key = String(awemeId);
+    let list = __dyVideoSniffStore.get(key);
+    if (!list) {
+      list = [];
+      __dyVideoSniffStore.set(key, list);
+    }
+    if (list.includes(video)) return;
+    list.push(video);
+    if (list.length > 4) list.shift();
+    while (__dyVideoSniffStore.size > 60) {
+      const oldest = __dyVideoSniffStore.keys().next().value;
+      __dyVideoSniffStore.delete(oldest);
+    }
+  }
+  function __dyCollectFromJson(root) {
+    if (!root || typeof root !== "object") return;
+    const budget = { count: 0 };
+    const walk = (node, depth) => {
+      if (!node || typeof node !== "object" || depth > 12 || budget.count++ > 4e4) return;
+      if (node.aweme_id && node.video) __dyCacheVideo(node.aweme_id, node.video);
+      if (node.awemeId && node.video) __dyCacheVideo(node.awemeId, node.video);
+      if (Array.isArray(node)) {
+        for (let i3 = 0; i3 < node.length; i3++) walk(node[i3], depth + 1);
+        return;
+      }
+      for (const k3 of Object.keys(node)) {
+        const v3 = node[k3];
+        if (v3 && typeof v3 === "object") walk(v3, depth + 1);
+      }
+    };
+    walk(root, 0);
+  }
+  function getSniffedVideoList(awemeId) {
+    if (!awemeId) return [];
+    return __dyVideoSniffStore.get(String(awemeId)) || [];
+  }
+  function install_video_sniffer() {
+    let targetWin;
+    try {
+      targetWin = typeof unsafeWindow !== "undefined" && unsafeWindow ? unsafeWindow : window;
+    } catch {
+      targetWin = window;
+    }
+    if (!targetWin || targetWin.__dyDlSnifferInstalled) return;
+    try {
+      targetWin.__dyDlSnifferInstalled = true;
+    } catch {
+    }
+    try {
+      const origFetch = targetWin.fetch;
+      if (typeof origFetch === "function" && !origFetch.__dyWrapped) {
+        const wrappedFetch = function(...args) {
+          return origFetch.apply(this, args).then((resp) => {
+            try {
+              const reqUrl = typeof args[0] === "string" ? args[0] : args[0] && args[0].url || resp && resp.url || "";
+              if (typeof reqUrl === "string" && reqUrl.includes("/aweme/") && !reqUrl.includes("/play")) {
+                const ct = resp.headers && resp.headers.get ? resp.headers.get("content-type") || "" : "";
+                if (!ct || ct.toLowerCase().includes("json")) {
+                  resp.clone().json().then(__dyCollectFromJson).catch(() => {
+                  });
+                }
+              }
+            } catch {
+            }
+            return resp;
+          });
+        };
+        try {
+          wrappedFetch.__dyWrapped = true;
+        } catch {
+        }
+        targetWin.fetch = wrappedFetch;
+      }
+    } catch (e3) {
+      console.warn("[dy-dl] fetch 嗅探安装跳过:", e3);
+    }
+    try {
+      const XHRProto = targetWin.XMLHttpRequest && targetWin.XMLHttpRequest.prototype;
+      if (XHRProto && !XHRProto.__dyWrapped) {
+        const origOpen = XHRProto.open;
+        const origSend = XHRProto.send;
+        XHRProto.open = function(method, url, ...rest) {
+          try {
+            this.__dyReqUrl = String(url || "");
+          } catch {
+          }
+          return origOpen.call(this, method, url, ...rest);
+        };
+        XHRProto.send = function(...args) {
+          try {
+            const reqUrl = this.__dyReqUrl || "";
+            if (reqUrl.includes("/aweme/") && !reqUrl.includes("/play")) {
+              this.addEventListener("load", function() {
+                try {
+                  const rt = this.responseType;
+                  if (rt === "json") __dyCollectFromJson(this.response);
+                  else if (rt === "" || rt === "text") {
+                    const txt = this.responseText;
+                    if (txt && txt.charCodeAt(0) === 123) __dyCollectFromJson(JSON.parse(txt));
+                  }
+                } catch {
+                }
+              });
+            }
+          } catch {
+          }
+          return origSend.apply(this, args);
+        };
+        try {
+          XHRProto.__dyWrapped = true;
+        } catch {
+        }
+      }
+    } catch (e3) {
+      console.warn("[dy-dl] XHR 嗅探安装跳过:", e3);
+    }
+  }
+
   // src/handlers/MediaHandler.tsx
   init_jsxRuntime_module();
   var escapeRegExp2 = /* @__PURE__ */ __name((value) => {
@@ -2811,67 +4404,673 @@ return (${body})`);
       }
     }
     /**
-     * 从 video 对象上取得所有 url，支持分辨率策略 + 编码偏好
-     * 先按 codec 筛选，再按分辨率模式筛选
+     * 规范化单个 URL（统一 https，避免手机端 http 混合内容被浏览器拦截）
      */
-    _get_video_urls(video_obj) {
-      if (!video_obj) return [];
-      const mode = Config.global.features.download_video_mode || "default";
-      const codecPref = Config.global.features.video_download_codecs || "default";
-      const isH265 = /* @__PURE__ */ __name((br) => br.isH265 === 1 || (br.gearName || "").toLowerCase().includes("h265") || (br.format || "").toLowerCase().includes("h265"), "isH265");
-      const extractUrls = /* @__PURE__ */ __name((br) => {
-        const urls = [];
-        if (br.playApi) urls.push(br.playApi);
-        if (Array.isArray(br.playAddr)) urls.push(...br.playAddr.map((a3) => a3.src));
-        return urls.filter(Boolean);
-      }, "extractUrls");
-      if (!video_obj.bitRateList || video_obj.bitRateList.length === 0) return this._get_video_urls_default(video_obj);
-      const bitRateList = video_obj.bitRateList.filter((x2) => x2.format !== "dash");
-      let candidates = [...bitRateList];
-      if (codecPref !== "default") {
-        const isPrefer = codecPref.endsWith("_prefer");
-        const wantH265 = codecPref.includes("h265");
-        const matched = candidates.filter((br) => isH265(br) === wantH265);
-        if (matched.length > 0) candidates = matched;
-        else if (!isPrefer) return this._get_video_urls_default(video_obj);
+    _norm_url(u3) {
+      if (typeof u3 !== "string") return "";
+      let s3 = u3.trim();
+      if (!s3) return "";
+      if (s3.startsWith("//")) s3 = "https:" + s3;
+      s3 = s3.replace(/^http:\/\//i, "https://");
+      return /^https?:\/\//i.test(s3) ? s3 : "";
+    }
+    /**
+     * 从各种形态的 play_addr / playAddr 中提取真实 CDN 直链（不含 playApi 调度接口）
+     */
+    _extract_direct_urls(addr) {
+      if (!addr) return [];
+      const out = [];
+      const pushOne = (u3) => {
+        const n = this._norm_url(u3);
+        if (n && !out.includes(n)) out.push(n);
+      };
+      if (typeof addr === "string") pushOne(addr);
+      else if (Array.isArray(addr)) {
+        addr.forEach((it) => {
+          if (typeof it === "string") pushOne(it);
+          else if (it && typeof it === "object") {
+            if (it.src) pushOne(it.src);
+            if (it.url) pushOne(it.url);
+            if (Array.isArray(it.urlList)) it.urlList.forEach(pushOne);
+            if (Array.isArray(it.url_list)) it.url_list.forEach(pushOne);
+          }
+        });
+      } else if (typeof addr === "object") {
+        if (addr.src) pushOne(addr.src);
+        if (addr.url) pushOne(addr.url);
+        const lists = [addr.urlList, addr.url_list, addr.urls].filter((x2) => Array.isArray(x2));
+        lists.forEach((arr) => arr.forEach(pushOne));
       }
-      if (mode !== "default" && candidates.length > 1) {
-        const vsizeof = /* @__PURE__ */ __name((a3) => (a3?.width || 0) * (a3?.height || 0), "vsizeof");
-        const fsizeof = /* @__PURE__ */ __name((a3) => a3.dataSize || 0, "fsizeof");
-        if (mode === "max") candidates.sort((a3, b) => vsizeof(b) - vsizeof(a3) || (b.bitRate || b.bit_rate || 0) - (a3.bitRate || a3.bit_rate || 0) || fsizeof(b) - fsizeof(a3));
-        else if (mode === "min") candidates.sort((a3, b) => vsizeof(a3) - vsizeof(b));
-        else if (mode === "max_file") candidates.sort((a3, b) => fsizeof(b) - fsizeof(a3));
-        else if (mode === "min_file") candidates.sort((a3, b) => fsizeof(a3) - fsizeof(b));
-        if (["1080P", "720P", "540P", "360P", "2K", "4K"].includes(mode)) {
-          const kwMap = { "1080P": ["1080"], "720P": ["720"], "540P": ["540"], "360P": ["360"], "2K": ["2k", "2048"], "4K": ["4K", "4096"] };
-          const kws = kwMap[mode] || [];
-          const matched = candidates.filter((br) => kws.some((kw) => (br.gearName || "").toLowerCase().includes(kw.toLowerCase())));
-          if (matched.length > 0) candidates = matched;
+      return out;
+    }
+    /**
+     * 调整同一档位的镜像 URL 顺序（稳定排序，不改变不同镜像集合）：
+     * 实测部分 -web 边缘节点（如 v26-web）会拒绝 Range 请求返回 403，而 -weba 镜像与带 file_id 的 /aweme/v1/play 调度链稳定支持 206 + Content-Range。
+     */
+    _order_mirror_urls(urls) {
+      if (!Array.isArray(urls) || urls.length < 2) return Array.isArray(urls) ? urls.slice() : [];
+      const rank = (u3) => {
+        if (/^https?:\/\/[^/]*-weba\./i.test(u3)) return 0;
+        if (/^https?:\/\/(?:www\.)?douyin\.com\/aweme\/v1\/play(?:\?|\/)/i.test(u3)) return 1;
+        if (/^https?:\/\/[^/]*-web\d*\./i.test(u3)) return 3;
+        return 2;
+      };
+      return urls.map((u3, i3) => ({ u: u3, i: i3, r: rank(u3) })).sort((a3, b) => a3.r - b.r || a3.i - b.i).map((x2) => x2.u);
+    }
+    /**
+     * 收集并规范化全部候选档位（合并播放器 bitRateList、snake_case bit_rate、嗅探到的完整接口档位、免签名详情 detailVideo 档位、顶层 playAddr/playAddrH265）
+     */
+    _collect_video_candidates(video_obj, media, extraVideo = null) {
+      const items = [];
+      const vw0 = Number(video_obj.width || 0);
+      const vh0 = Number(video_obj.height || 0);
+      const durMs0 = Number(video_obj.duration || 0);
+      const durSec = durMs0 > 1e3 ? durMs0 / 1e3 : durMs0;
+      const toNum = (v3) => {
+        const n = Number(v3);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      };
+      const detectH265 = (br, gearName, codecText) => {
+        const flag = br.isH265 ?? br.is_h265;
+        const bvc = br.is_bytevc1 ?? br.isBytevc1;
+        if (flag === 1 || flag === true || flag === "1" || bvc === 1 || bvc === true || bvc === "1") return true;
+        if (/h265|hevc|hvc1|hev1|bytevc/i.test(gearName + " " + codecText)) return true;
+        if (flag === 0 || flag === false || flag === "0") return false;
+        return null;
+      };
+      const pushBr = (br, tier) => {
+        if (!br || typeof br !== "object") return;
+        const gearName = String(br.gearName || br.gear_name || "");
+        const paObj = br.play_addr && !Array.isArray(br.play_addr) ? br.play_addr : !Array.isArray(br.playAddr) && br.playAddr && typeof br.playAddr === "object" ? br.playAddr : null;
+        let w = toNum(br.width) || toNum(paObj?.width);
+        let h = toNum(br.height) || toNum(paObj?.height);
+        const gmMatch = gearName.match(/(?:^|_)(\d{3,4})(?:_|$)/);
+        let gearShort = gmMatch ? Number(gmMatch[1]) : 0;
+        if (/4k|2160/i.test(gearName) && !gearShort) gearShort = 2160;
+        if (/2k|1440/i.test(gearName) && !gearShort) gearShort = 1440;
+        if (!w || !h) {
+          const refShort = gearShort || (vw0 && vh0 ? Math.min(vw0, vh0) : 0);
+          if (refShort > 0) {
+            const ratio = vw0 && vh0 ? Math.max(vw0, vh0) / Math.min(vw0, vh0) : 16 / 9;
+            if (vw0 > vh0) {
+              h = refShort;
+              w = Math.round(refShort * ratio);
+            } else {
+              w = refShort;
+              h = Math.round(refShort * ratio);
+            }
+          }
+        }
+        const directUrls = [...this._extract_direct_urls(br.playAddr), ...this._extract_direct_urls(br.play_addr)];
+        const uniqueDirect = this._order_mirror_urls(Array.from(new Set(directUrls)));
+        const size = toNum(br.dataSize) || toNum(br.data_size) || toNum(br.size) || toNum(paObj?.data_size) || toNum(paObj?.dataSize) || (Array.isArray(br.playAddr) && br.playAddr.length ? toNum(br.playAddr[0]?.dataSize || br.playAddr[0]?.data_size) : 0);
+        const declaredBr = toNum(br.bitRate) || toNum(br.bit_rate) || toNum(br.bitrate);
+        const realBr = toNum(br.realBitrate) || toNum(br.real_bit_rate);
+        const sizeBr = size > 0 && durSec > 0 ? size * 8 / durSec : 0;
+        const effectiveBitrate = sizeBr || realBr || declaredBr;
+        const fmt = String(br.format || br.videoFormat || br.video_format || "");
+        const codecText = [br.codec, br.vCodec, br.vcodec, br.codecName].filter(Boolean).join(" ");
+        const apiRaw = [];
+        if (br.playApi) apiRaw.push(br.playApi);
+        if (br.play_api) apiRaw.push(br.play_api);
+        const apiUrls = Array.from(new Set(apiRaw.flat().map((u3) => this._norm_url(u3)).filter(Boolean)));
+        const uri = typeof br.uri === "string" ? br.uri : typeof paObj?.uri === "string" ? paObj.uri : "";
+        items.push({
+          directUrls: uniqueDirect,
+          apiUrls,
+          uri,
+          width: w,
+          height: h,
+          shortSide: gearShort || (w && h ? Math.min(w, h) : 0),
+          size,
+          declaredBr,
+          realBr,
+          effectiveBitrate,
+          fps: toNum(br.fps) || toNum(br.FPS),
+          qualityType: toNum(br.qualityType) || toNum(br.quality_type),
+          gearName,
+          isDash: /dash/i.test(fmt) && !/mp4/i.test(fmt) || fmt.toLowerCase() === "dash",
+          isH265: detectH265(br, gearName, codecText + " " + fmt),
+          isOrigin: /origin|original|原画/i.test(gearName),
+          tier
+        });
+      };
+      const lists = [];
+      if (Array.isArray(video_obj.bitRateList)) lists.push(video_obj.bitRateList);
+      if (Array.isArray(video_obj.bit_rate)) lists.push(video_obj.bit_rate);
+      if (extraVideo && typeof extraVideo === "object") {
+        if (Array.isArray(extraVideo.bit_rate)) lists.push(extraVideo.bit_rate);
+        if (Array.isArray(extraVideo.bitRateList)) lists.push(extraVideo.bitRateList);
+      }
+      let sniffedList = [];
+      const isMainVideo = !media || !media.video || video_obj === media.video || !!(video_obj.uri && media.video.uri && video_obj.uri === media.video.uri);
+      try {
+        sniffedList = isMainVideo ? getSniffedVideoList(media?.awemeId) || [] : [];
+      } catch {
+      }
+      sniffedList.forEach((sv) => {
+        if (Array.isArray(sv.bit_rate)) lists.push(sv.bit_rate);
+        if (Array.isArray(sv.bitRateList)) lists.push(sv.bitRateList);
+      });
+      lists.forEach((lst) => lst.forEach((br) => pushBr(br, 2)));
+      const pushTopAddr = (addrField, sizeField, h265Flag) => {
+        const directUrls = this._extract_direct_urls(addrField);
+        if (!directUrls.length) return;
+        const obj = addrField && !Array.isArray(addrField) && typeof addrField === "object" ? addrField : null;
+        const w = toNum(obj?.width) || vw0;
+        const h = toNum(obj?.height) || vh0;
+        const size = toNum(sizeField) || toNum(obj?.data_size) || toNum(obj?.dataSize);
+        const sizeBr = size > 0 && durSec > 0 ? size * 8 / durSec : 0;
+        items.push({
+          directUrls: this._order_mirror_urls(Array.from(new Set(directUrls))),
+          apiUrls: [],
+          uri: typeof obj?.uri === "string" ? obj.uri : typeof extraVideo?.play_addr?.uri === "string" ? extraVideo.play_addr.uri : typeof video_obj.uri === "string" ? video_obj.uri : "",
+          width: w,
+          height: h,
+          shortSide: w && h ? Math.min(w, h) : 0,
+          size,
+          declaredBr: sizeBr,
+          realBr: sizeBr,
+          effectiveBitrate: sizeBr,
+          fps: toNum(video_obj.fps),
+          qualityType: 0,
+          gearName: h265Flag === true ? "top_h265" : "top_play",
+          isDash: false,
+          isH265: h265Flag,
+          isOrigin: false,
+          tier: 1
+        });
+      };
+      pushTopAddr(video_obj.playAddr, video_obj.playAddrSize || video_obj.dataSize, video_obj.isH265 === 1 || video_obj.isH265 === true ? true : null);
+      pushTopAddr(video_obj.playAddrH265, video_obj.playAddrH265Size, true);
+      if (extraVideo && typeof extraVideo === "object") {
+        if (extraVideo.play_addr) pushTopAddr(extraVideo.play_addr, extraVideo.play_addr.data_size, extraVideo.play_addr.is_h265 === 1 || extraVideo.play_addr.is_h265 === true ? true : null);
+        if (extraVideo.play_addr_265) pushTopAddr(extraVideo.play_addr_265, extraVideo.play_addr_265.data_size, true);
+        if (extraVideo.play_addr_h264) pushTopAddr(extraVideo.play_addr_h264, extraVideo.play_addr_h264.data_size, false);
+        if (extraVideo.download_addr && !extraVideo.play_addr) pushTopAddr(extraVideo.download_addr, extraVideo.download_addr.data_size, null);
+      }
+      sniffedList.forEach((sv) => {
+        if (sv.play_addr || Array.isArray(sv.playAddr)) pushTopAddr(sv.play_addr || sv.playAddr, sv.play_addr?.data_size, sv.is_h265 === 1 || sv.isH265 === 1 ? true : null);
+        if (sv.play_addr_265) pushTopAddr(sv.play_addr_265, sv.play_addr_265?.data_size, true);
+        if (sv.playAddrH265 && sv.playAddrH265.length) pushTopAddr(sv.playAddrH265, sv.playAddrH265Size, true);
+      });
+      return items;
+    }
+    /**
+     * 从 video 对象挑选最高画质地址列表。
+     * 关键规则：优先使用所选档位的真实 CDN 直链（playAddr / play_addr.url_list），playApi 调度接口仅作兜底。
+     */
+    /**
+     * 获取适合桌面网页下载上下文的 User-Agent：优先使用当前浏览器自身的桌面 UA（Edge/Chrome 最新版本自然跟随），
+     * 非桌面环境或未定义 navigator 时回退到新版 Edge 桌面 UA。避免用移动端 UA 拉 PC 签名直链导致 403。
+     */
+    _get_desktop_ua() {
+      try {
+        const ua = typeof navigator !== "undefined" && navigator.userAgent ? String(navigator.userAgent) : "";
+        if (ua && !/Mobile|Android|iPhone|iPad|iPod/i.test(ua)) return ua;
+      } catch {
+      }
+      return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0";
+    }
+    /**
+     * 解析作品原始母版与全量码率档位信息。
+     * 关键点：ratio=default 并非总是原画母版——部分作品（如 4K 视频）的默认播放档是 720p，
+     * ratio=default 会只返回 1.8MB 的 720p 流。因此这里并行完成两件事：
+     * 1) 用免签名详情接口（api.amemv.com / aweme.snssdk.com detail，aid=6383 + device_platform=web 完整参数）
+     *    拉取完整 bit_rate 档位表（严格校验返回 aweme_id 与请求一致，杜绝推荐流串片），合并 4K/H.265 隐藏高档位；
+     * 2) 对 ratio=default 做 1 字节 Range 探测拿到真实文件总字节数与最终 CDN 签名直链。
+     * 上层 _pick_video_urls 再依据实测体积与分辨率决定谁排第一。全程有超时保护，失败自动降级。
+     */
+    _resolve_origin_master_info(video_obj, media) {
+      if (!video_obj) return Promise.resolve(null);
+      if (!this._origin_master_cache) this._origin_master_cache = /* @__PURE__ */ new Map();
+      const awemeId = media && media.awemeId != null ? String(media.awemeId) : "";
+      const isMainVideo = !media || !media.video || video_obj === media.video || !!(video_obj.uri && media.video.uri && video_obj.uri === media.video.uri);
+      const cacheKey = isMainVideo ? "main:" + (awemeId || video_obj.uri || "") : "sub:" + (video_obj.uri || Math.random());
+      const now = Date.now();
+      const cached = this._origin_master_cache.get(cacheKey);
+      if (cached && now - cached.ts < 3e5) return cached.promise;
+      const withTimeout = (p, ms, fallback = null) => new Promise((resolve) => {
+        const t = setTimeout(() => resolve(fallback), ms);
+        Promise.resolve(p).then((v) => {
+          clearTimeout(t);
+          resolve(v !== undefined ? v : fallback);
+        }, () => {
+          clearTimeout(t);
+          resolve(fallback);
+        });
+      });
+      const firstNonNull = (promises) => new Promise((resolve) => {
+        let pending = promises.length;
+        let settled = false;
+        if (!pending) {
+          resolve(null);
+          return;
+        }
+        promises.forEach((p) => {
+          Promise.resolve(p).then((v) => {
+            if (settled) return;
+            if (v) {
+              settled = true;
+              resolve(v);
+            } else if (--pending === 0) {
+              settled = true;
+              resolve(null);
+            }
+          }, () => {
+            if (!settled && --pending === 0) {
+              settled = true;
+              resolve(null);
+            }
+          });
+        });
+      });
+      const promise = (async () => {
+        const vidRe = /^v[0-9a-zA-Z]{20,39}$/;
+        const localVids = [];
+        const shareVids = [];
+        const addTo = (arr, val) => {
+          if (typeof val !== "string" || !val) return;
+          const s3 = val.trim();
+          if (vidRe.test(s3)) {
+            if (!arr.includes(s3)) arr.push(s3);
+            return;
+          }
+          const m3 = s3.match(/[?&]video_id=([^&\s"'<>]+)/);
+          if (m3) {
+            try {
+              addTo(arr, decodeURIComponent(m3[1]));
+            } catch {
+            }
+          }
+        };
+        addTo(localVids, video_obj.playApi);
+        addTo(localVids, video_obj.playApiH265);
+        addTo(localVids, video_obj.uri);
+        [video_obj.playAddr, video_obj.playAddrH265].forEach((arr) => {
+          if (Array.isArray(arr)) arr.forEach((x2) => addTo(localVids, x2?.src || x2?.url || x2));
+        });
+        if (Array.isArray(video_obj.bitRateList)) {
+          [...video_obj.bitRateList].sort((a3, b) => (b.bitRate || b.realBitrate || 0) - (a3.bitRate || a3.realBitrate || 0)).slice(0, 5).forEach((br) => {
+            addTo(localVids, br?.uri);
+            addTo(localVids, br?.playApi);
+          });
+        }
+        try {
+          const sniffed = getSniffedVideoList(awemeId) || [];
+          sniffed.forEach((sv) => {
+            addTo(localVids, sv?.play_addr?.uri);
+            const uls = sv?.play_addr?.url_list;
+            if (Array.isArray(uls)) uls.forEach((u3) => addTo(localVids, u3));
+          });
+        } catch {
+        }
+
+        // 1) 全量详情拉取任务
+        const detailTask = (async () => {
+          if (!awemeId || !isMainVideo) return null;
+          const qs = "aweme_id=" + encodeURIComponent(awemeId) + "&aid=6383&device_platform=web&version_code=190500&version_name=19.5.0";
+          const apiUrls = ["https://api.amemv.com/aweme/v1/aweme/detail/?" + qs, "https://aweme.snssdk.com/aweme/v1/aweme/detail/?" + qs];
+          const desktopUa = this._get_desktop_ua();
+        // 兼容 GM 端部分管理器忽略自定义 User-Agent：请求头同时带桌面 Referer，接口对桌面 UA 已实测全量返回 bit_rate
+          const parseVideo = (txt) => {
+            if (!txt || typeof txt !== "string") return null;
+            try {
+              const data = JSON.parse(txt);
+              const d = data?.aweme_detail;
+              if (!d || !d.video || typeof d.video !== "object") return null;
+              // 严格核对作品 ID，绝不允许串片
+              if (String(d.aweme_id || "") !== String(awemeId)) return null;
+              const v3 = d.video;
+              if (!Array.isArray(v3.bit_rate) && !v3.play_addr && !v3.playAddr) return null;
+              return v3;
+            } catch {
+              return null;
+            }
+          };
+          const tasks = [];
+          const abortAllLosers = () => {
+            ctrls.forEach((c) => {
+              try {
+                c.abort();
+              } catch {
+              }
+            });
+          };
+          const ctrls = [];
+          const hasGm = !!this.downloader._get_gm?.();
+          if (hasGm) {
+            apiUrls.forEach((u3) => {
+              const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+              if (ctrl) ctrls.push(ctrl);
+              tasks.push(this.downloader.fetch_blob_via_gm(u3, {
+                responseType: "text",
+                timeout: 6500,
+                signal: ctrl ? ctrl.signal : null,
+                headers: { "User-Agent": desktopUa, "Referer": "https://www.douyin.com/" }
+              }).then((r3) => r3 && r3.ok && r3.text ? parseVideo(r3.text) : null).catch(() => null));
+            });
+          }
+          // 仅在 GM 不可用时回退原生 fetch（接口不带 CORS 头，有 GM 时直连避免控制台 CORS 报错）
+          if (!hasGm && typeof fetch === "function") {
+            apiUrls.forEach((u3) => {
+              const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+              if (ctrl) ctrls.push(ctrl);
+              tasks.push(fetch(u3, { credentials: "omit", signal: ctrl ? ctrl.signal : undefined }).then((r3) => r3 && r3.ok ? r3.text() : "").then(parseVideo).catch(() => null));
+            });
+          }
+          if (!tasks.length) return null;
+          // 任一镜像返回有效且 ID 匹配的详情后立即中止其余竞争请求，避免后台多余拉取
+          return await withTimeout(firstNonNull(tasks).then((v3) => {
+            if (v3) abortAllLosers();
+            return v3;
+          }), 6500, null);
+        })();
+
+        // 2) ratio=default 母版大小探测任务（只取 1 字节 + Content-Range，不解全文件）
+        const probeMasterForVid = (vid) => {
+          const e3 = encodeURIComponent(vid);
+          const candidates = [
+            "https://www.iesdouyin.com/aweme/v1/play/?video_id=" + e3 + "&ratio=default&line=0&is_play_url=1",
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=" + e3 + "&ratio=default&line=0"
+          ];
+          return (async () => {
+            for (const u3 of candidates) {
+              try {
+                const p = await withTimeout(this.downloader._probe_url(u3, { headerTimeout: 5e3, gmTimeout: 6e3 }), 5600, null);
+                if (p && p.ok && (Number(p.totalSize) > 1 || p.finalUrl)) return { ...p, probedVid: vid, probedFrom: u3 };
+              } catch {
+              }
+            }
+            return null;
+          })();
+        };
+
+        const localProbeTask = localVids.length > 0 ? probeMasterForVid(localVids[0]) : Promise.resolve(null);
+        const detailVideo = await withTimeout(detailTask, 6800, null);
+        let detailVid = "";
+        if (detailVideo) {
+          const candUri = detailVideo.play_addr?.uri || detailVideo.playAddr?.uri || detailVideo.uri || "";
+          if (vidRe.test(candUri)) detailVid = candUri;
+        }
+        let probeInfo = await withTimeout(localProbeTask, 6500, null);
+        const probedVid = probeInfo?.probedVid || "";
+        const needDetailProbe = detailVid && detailVid !== probedVid && (detailVid === localVids[0] || !probeInfo || Number(probeInfo.totalSize) <= 1);
+        if (needDetailProbe) {
+          const p2 = await probeMasterForVid(detailVid);
+          if (p2 && (!probeInfo || Number(p2.totalSize || 0) > 1)) probeInfo = p2;
+        }
+
+        // 分享页补充 video_id（仅本地与详情都没拿到 video_id 时才拉，避免无谓请求）
+        if (!localVids.length && !detailVid && awemeId) {
+          try {
+            const shareUrl = "https://www.iesdouyin.com/share/video/" + encodeURIComponent(awemeId) + "/";
+            const gmRes = await withTimeout(this.downloader.fetch_blob_via_gm(shareUrl, {
+              responseType: "text",
+              timeout: 5e3,
+              headers: { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" }
+            }), 5500, null);
+            if (gmRes && gmRes.ok && gmRes.text) {
+              const html = gmRes.text;
+              const re1 = /"uri"\s*:\s*"(v[0-9a-zA-Z]{20,39})"/g;
+              const re2 = /video_id=(v[0-9a-zA-Z]{20,39})/g;
+              let m3;
+              while ((m3 = re1.exec(html))) addTo(shareVids, m3[1]);
+              while ((m3 = re2.exec(html))) addTo(shareVids, m3[1]);
+            }
+          } catch {
+          }
+        }
+
+        const mergedVids = [];
+        if (detailVid) addTo(mergedVids, detailVid);
+        localVids.forEach((v3) => addTo(mergedVids, v3));
+        shareVids.forEach((v3) => addTo(mergedVids, v3));
+        const masterUrls = [];
+        if (probeInfo && probeInfo.finalUrl && Number(probeInfo.totalSize) > 1) {
+          masterUrls.push(this._norm_url(probeInfo.finalUrl));
+        }
+        mergedVids.slice(0, 2).forEach((vid) => {
+          const e3 = encodeURIComponent(vid);
+          masterUrls.push("https://www.iesdouyin.com/aweme/v1/play/?video_id=" + e3 + "&ratio=default&line=0&is_play_url=1");
+          masterUrls.push("https://www.iesdouyin.com/aweme/v1/play/?video_id=" + e3 + "&ratio=default&line=0");
+          masterUrls.push("https://aweme.snssdk.com/aweme/v1/play/?video_id=" + e3 + "&ratio=default&line=0");
+        });
+        const durMs = Number(video_obj.duration || detailVideo?.duration || 0);
+        const durSec = durMs > 1e3 ? durMs / 1e3 : durMs;
+        const minVideoBytes = Math.max(65536, Math.round((durSec > 0 ? durSec : 5) * 20 * 1024));
+        const result = {
+          masterUrls: Array.from(new Set(masterUrls.filter(Boolean))),
+          vids: mergedVids,
+          extraDirectUrls: [],
+          detailVideo: detailVideo || null,
+          masterProbedSize: probeInfo && Number(probeInfo.totalSize) > 1 ? Number(probeInfo.totalSize) : 0,
+          masterProbedUrl: probeInfo?.finalUrl || "",
+          minVideoBytes
+        };
+        // 若本次网络失败导致详情与母版探测都没拿到，缩短缓存有效期（20 秒后重试），避免把失败结果锁死 5 分钟
+        if (!result.detailVideo && !result.masterProbedSize) {
+          const entry = this._origin_master_cache.get(cacheKey);
+          if (entry && entry.promise === promiseRef) entry.ts = Date.now() - 28e4;
+        }
+        console.log("[dy-dl] 母版与全量详情解析完成:", {
+          detail档位: detailVideo?.bit_rate?.length || 0,
+          母版探测大小MB: result.masterProbedSize ? (result.masterProbedSize / 1048576).toFixed(2) : "未知",
+          vids: mergedVids
+        });
+        return result;
+      })();
+      const promiseRef = promise;
+      this._origin_master_cache.set(cacheKey, { ts: now, promise });
+      promise.catch(() => {
+        const entry = this._origin_master_cache.get(cacheKey);
+        if (entry && entry.promise === promiseRef) this._origin_master_cache.delete(cacheKey);
+      });
+      return promise;
+    }
+    _pick_video_urls(video_obj, media, originExtra = null) {
+      if (!video_obj) return { urls: [], expectedSize: 0, label: "", minVideoBytes: 0 };
+      const mode = Config.global.features.download_video_mode || "max";
+      const codecPref = Config.global.features.video_download_codecs || "h265_prefer";
+      const extraVideo = originExtra && originExtra.detailVideo ? originExtra.detailVideo : null;
+      let items = this._collect_video_candidates(video_obj, media, extraVideo);
+      const allNonDash = items.filter((it) => !it.isDash && it.directUrls.length > 0);
+      let pool = allNonDash.slice();
+      if (pool.length === 0) pool = items.filter((it) => it.directUrls.length > 0);
+      if (pool.length === 0) pool = items.filter((it) => it.apiUrls.length > 0);
+      if (codecPref !== "default") {
+        if (codecPref.includes("h265")) {
+          const matched = pool.filter((it) => it.isH265 === true);
+          if (matched.length > 0) pool = matched;
+          else if (!codecPref.endsWith("_prefer")) console.warn("[dy-dl] 未找到明确 H.265 档位，保留其他高码率档位继续按画质排序");
+        } else if (codecPref.includes("h264")) {
+          const matched = pool.filter((it) => it.isH265 === false);
+          if (matched.length > 0) pool = matched;
         }
       }
-      const allUrls = [];
-      candidates.forEach((br) => allUrls.push(...extractUrls(br)));
-      if (codecPref === "default" || codecPref.includes("h264")) {
-        if (video_obj.playApi) allUrls.push(video_obj.playApi);
-      }
-      if (codecPref === "default" || codecPref.includes("h265")) {
-        if (video_obj.playApiH265) allUrls.push(video_obj.playApiH265);
-      }
-      const result = Array.from(new Set(allUrls.filter(Boolean)));
-      if (result.length === 0) return this._get_video_urls_default(video_obj);
-      return result;
-    }
-    /** 默认的 URL 提取逻辑 */
-    _get_video_urls_default(video_obj) {
-      const sources = [];
-      if (video_obj.playApi) sources.push(video_obj.playApi);
-      if (Array.isArray(video_obj.playAddr)) sources.push(...video_obj.playAddr.map((x2) => x2.src));
-      if (video_obj.bitRateList)
-        video_obj.bitRateList.filter((x2) => x2.format !== "dash").forEach((x2) => {
-          if (x2.playApi) sources.push(x2.playApi);
+      const shortOf = (it) => it.shortSide || (it.width && it.height ? Math.min(it.width, it.height) : 0);
+      const explicitResMode = ["1080P", "720P", "540P", "360P", "2K", "4K"].includes(mode);
+      if (explicitResMode) {
+        const shortMap = { "1080P": 1080, "720P": 720, "540P": 540, "360P": 360, "2K": 1440, "4K": 2160 };
+        const targetShort = shortMap[mode];
+        const kwMap = { "1080P": ["1080"], "720P": ["720"], "540P": ["540"], "360P": ["360"], "2K": ["2k", "2048", "1440"], "4K": ["4k", "4096", "2160", "3840"] };
+        const kws = (kwMap[mode] || []).map((k3) => k3.toLowerCase());
+        const matched = pool.filter((it) => {
+          const gn = (it.gearName || "").toLowerCase();
+          if (kws.some((kw) => gn.includes(kw))) return true;
+          const s3 = shortOf(it);
+          if (!s3) return false;
+          if (mode === "2K") return s3 >= 1300 && s3 <= 1500;
+          if (mode === "4K") return s3 >= 2000;
+          return Math.abs(s3 - targetShort) <= 36;
         });
-      if (video_obj.playApiH265) sources.push(video_obj.playApiH265);
-      return Array.from(new Set(sources.filter(Boolean)));
+        if (matched.length > 0) pool = matched;
+      }
+      const areaOf = (it) => (it.width || 0) * (it.height || 0);
+      pool = [...pool];
+      if (mode === "min") {
+        pool.sort((a3, b) => areaOf(a3) - areaOf(b) || shortOf(a3) - shortOf(b) || a3.effectiveBitrate - b.effectiveBitrate);
+      } else if (mode === "min_file") {
+        pool.sort((a3, b) => (a3.size || Number.MAX_SAFE_INTEGER) - (b.size || Number.MAX_SAFE_INTEGER) || a3.effectiveBitrate - b.effectiveBitrate);
+      } else if (mode === "max_file") {
+        pool.sort((a3, b) => b.size - a3.size || b.effectiveBitrate - a3.effectiveBitrate || areaOf(b) - areaOf(a3));
+      } else {
+        pool.sort((a3, b) => shortOf(b) - shortOf(a3) || b.effectiveBitrate - a3.effectiveBitrate || b.size - a3.size || (b.isOrigin ? 1 : 0) - (a3.isOrigin ? 1 : 0) || b.qualityType - a3.qualityType || b.fps - a3.fps || b.tier - a3.tier);
+      }
+      const best = pool[0] || null;
+      const hasMaster = !!(originExtra && Array.isArray(originExtra.masterUrls) && originExtra.masterUrls.length > 0);
+      const masterSize = Number(originExtra?.masterProbedSize || 0);
+      const poolMaxShort = pool.reduce((mx, it) => Math.max(mx, shortOf(it)), 0);
+
+      // 判断 ratio=default 实测文件是否只是某个普通转码档（通过精确字节数匹配档位表中的 data_size）
+      let matchedMasterGear = null;
+      if (masterSize > 1024) {
+        const tol = Math.max(256, masterSize * 4e-3);
+        const sizeMatches = allNonDash.filter((g) => g.size > 0 && Math.abs(g.size - masterSize) <= tol);
+        if (sizeMatches.length) {
+          sizeMatches.sort((a3, b) => shortOf(b) - shortOf(a3) || b.effectiveBitrate - a3.effectiveBitrate);
+          matchedMasterGear = sizeMatches[0];
+        }
+      }
+      // 智能决定母版与高档位谁排第一：
+      // - 若 ratio=default 明显小于最高档位（如 1.88MB vs 4.09MB），或字节数恰好等于某个较低分辨率档位（如 720p），则高档位优先；
+      // - 若 ratio=default 匹配不到普通转码档（独有的原始母版流，如 8.57MB）且不比最高档位小，则母版优先。
+      let preferMaster = false;
+      if (hasMaster && !["min", "min_file"].includes(mode) && !explicitResMode) {
+        if (masterSize > 1024) {
+          const sizeClearlySmaller = !!(best && best.size > 0 && masterSize < best.size * 0.85);
+          const matchedShort = matchedMasterGear ? shortOf(matchedMasterGear) : 0;
+          const knownLowerGear = !!(matchedShort > 0 && poolMaxShort > matchedShort + 36);
+          if (mode === "max_file") {
+            preferMaster = !!(best && best.size > 0 ? masterSize >= best.size * 0.98 : true);
+          } else {
+            preferMaster = !(sizeClearlySmaller || knownLowerGear);
+          }
+        } else {
+          // 母版探测失败时：若已知存在 4K 档位，优先下已知的 4K 档位（母版仍排在备用候选里）；否则按原逻辑母版优先
+          preferMaster = !(best && poolMaxShort >= 2e3);
+        }
+      }
+
+      const allUrls = [];
+      const pushU = (u3) => {
+        const n = this._norm_url(u3);
+        if (n && !allUrls.includes(n)) allUrls.push(n);
+      };
+      if (preferMaster) {
+        originExtra.masterUrls.forEach(pushU);
+        if (Array.isArray(originExtra.extraDirectUrls)) originExtra.extraDirectUrls.forEach(pushU);
+        pool.forEach((it) => it.directUrls.forEach(pushU));
+      } else {
+        if (originExtra && Array.isArray(originExtra.extraDirectUrls) && !["min", "min_file"].includes(mode)) {
+          originExtra.extraDirectUrls.forEach(pushU);
+        }
+        pool.forEach((it) => it.directUrls.forEach(pushU));
+        // 母版 URL 放在高档位全部镜像之后、低档位 ratio 调度接口之前作为强力备用
+        if (hasMaster && !["min", "min_file"].includes(mode)) {
+          originExtra.masterUrls.forEach(pushU);
+        }
+      }
+      const ratioOf = (it) => {
+        const s3 = shortOf(it);
+        if (s3 >= 2e3) return "2160p";
+        if (s3 >= 1300) return "2k";
+        if (s3 >= 1e3) return "1080p";
+        if (s3 >= 650) return "720p";
+        return "540p";
+      };
+      pool.slice(0, 4).forEach((it) => {
+        if (it.uri) {
+          const vid = encodeURIComponent(it.uri);
+          pushU("https://www.iesdouyin.com/aweme/v1/play/?video_id=" + vid + "&ratio=" + ratioOf(it) + "&line=0&is_play_url=1");
+          pushU("https://aweme.snssdk.com/aweme/v1/play/?video_id=" + vid + "&ratio=" + ratioOf(it) + "&line=0&is_play_url=1");
+        }
+      });
+      pool.forEach((it) => it.apiUrls.forEach(pushU));
+      if (codecPref === "default" || codecPref.includes("h265")) {
+        if (video_obj.playApiH265) pushU(video_obj.playApiH265);
+      }
+      if (codecPref === "default" || codecPref.includes("h264") || allUrls.length === 0) {
+        if (video_obj.playApi) pushU(video_obj.playApi);
+      }
+      let expectedSize = best ? best.size || 0 : 0;
+      if (preferMaster) {
+        expectedSize = masterSize > 1024 ? masterSize : 0;
+      } else if (!expectedSize && pool.length > 1) {
+        const topSized = pool.slice(0, 5).map((it) => it.size || 0).filter((s3) => s3 > 0);
+        if (topSized.length) expectedSize = Math.min(...topSized);
+      }
+      if (allUrls.length === 0) {
+        const fallback = this._get_video_urls_default(video_obj);
+        return { urls: fallback, expectedSize: 0, label: "", minVideoBytes: 0 };
+      }
+      const minVideoBytes = originExtra && originExtra.minVideoBytes ? originExtra.minVideoBytes : 0;
+      if (preferMaster) {
+        console.log("[dy-dl] 择优结果：ratio=default 原始母版优先", { 母版大小MB: (masterSize / 1048576).toFixed(2), 最高档位: best?.gearName || "", 最高档位大小MB: best ? (best.size / 1048576).toFixed(2) : "" });
+        return { urls: allUrls, expectedSize, label: "原画母版", minVideoBytes };
+      }
+      if (best) {
+        console.log("[dy-dl] 择优结果：高码率档位优先（母版仅作备用）", {
+          原因: explicitResMode ? "用户指定分辨率" : matchedMasterGear && shortOf(matchedMasterGear) < poolMaxShort ? "ratio=default 实测仅为低档位(" + (matchedMasterGear.gearName || shortOf(matchedMasterGear)) + ")" : "高档位体积更大或母版大小未知",
+          gearName: best.gearName,
+          分辨率: best.width + "x" + best.height,
+          编码: best.isH265 === true ? "H.265" : best.isH265 === false ? "H.264" : "未知",
+          码率kbps: Math.round(best.effectiveBitrate / 1e3),
+          大小MB: (best.size / 1048576).toFixed(2),
+          母版实测MB: masterSize ? (masterSize / 1048576).toFixed(2) : "未知",
+          候选数: pool.length
+        });
+      }
+      let label = "";
+      if (best) {
+        const parts = [];
+        const s3 = shortOf(best);
+        if (s3 >= 2e3) parts.push("4K");
+        else if (s3 > 0) parts.push(s3 + "P");
+        if (best.isH265 === true) parts.push("H.265");
+        else if (best.isH265 === false) parts.push("H.264");
+        if (best.effectiveBitrate > 0) parts.push((best.effectiveBitrate / 1e6).toFixed(1) + "Mbps");
+        label = parts.join(" ");
+      }
+      return { urls: allUrls, expectedSize, label, minVideoBytes };
+    }
+    /**
+     * 从 video 对象上取得所有 url，支持分辨率策略 + 编码偏好
+     */
+    _get_video_urls(video_obj, media) {
+      return this._pick_video_urls(video_obj, media).urls;
+    }
+    /** 默认兜底 URL 提取逻辑（同样直链优先，playApi 排最后） */
+    _get_video_urls_default(video_obj) {
+      const direct = [];
+      const api = [];
+      const pushD = (u3) => {
+        const n = this._norm_url(u3);
+        if (n && !direct.includes(n)) direct.push(n);
+      };
+      const pushA = (u3) => {
+        const n = this._norm_url(u3);
+        if (n && !api.includes(n)) api.push(n);
+      };
+      this._extract_direct_urls(video_obj.playAddr).forEach(pushD);
+      this._extract_direct_urls(video_obj.playAddrH265).forEach(pushD);
+      this._extract_direct_urls(video_obj.play_addr).forEach(pushD);
+      this._extract_direct_urls(video_obj.play_addr_265).forEach(pushD);
+      const brList = [...Array.isArray(video_obj.bitRateList) ? video_obj.bitRateList : [], ...Array.isArray(video_obj.bit_rate) ? video_obj.bit_rate : []];
+      brList.filter((x2) => x2 && String(x2.format || "").toLowerCase() !== "dash").forEach((x2) => {
+        this._extract_direct_urls(x2.playAddr).forEach(pushD);
+        this._extract_direct_urls(x2.play_addr).forEach(pushD);
+      });
+      if (video_obj.playApiH265) pushA(video_obj.playApiH265);
+      if (video_obj.playApi) pushA(video_obj.playApi);
+      brList.forEach((x2) => {
+        const u3 = x2?.playApi || x2?.play_api;
+        if (u3) pushA(u3);
+      });
+      if (direct.length === 0 && api.length === 0) {
+        this._extract_direct_urls(video_obj.downloadAddr || video_obj.download_addr).forEach(pushD);
+      }
+      return [...direct, ...api];
     }
     /**
      * 抖音作品有两种形式：
@@ -2895,6 +5094,10 @@ return (${body})`);
         const p3 = toastPrefix ? toastPrefix + " " + msg : msg;
         scopedToast.update(p3, dur);
       }, "toastUpdate");
+      try {
+        this.downloader.set_stage?.((toastPrefix ? String(toastPrefix).trim() + " " : "") + "正在准备下载…");
+      } catch {
+      }
       if (isAlbum) {
         let downloadedCount = 0;
         let lastError2 = "";
@@ -2903,9 +5106,10 @@ return (${body})`);
           const item = images[idx];
           const fn = filename_base + "_" + (idx + 1);
           if (item.video) {
-            const urls = this._get_video_urls(item.video);
+            const pickedItem = this._pick_video_urls(item.video, media);
+            const urls = pickedItem.urls;
             if (urls.length > 0) {
-              const dl = await this.downloader.download_file_with_error(urls[0], fn, urls, { silent: !alertOnFail, media, mediaType: "video" });
+              const dl = await this.downloader.download_file_with_error(urls[0], fn, urls, { silent: !alertOnFail, media, mediaType: "video", expectedVideoSize: pickedItem.expectedSize, minVideoBytes: pickedItem.minVideoBytes, progressLabel: "图集视频 " + (idx + 1) + "/" + total, statusPrefix: toastPrefix });
               if (dl.ok) downloadedCount++;
               else lastError2 = lastError2 || dl.error_msg;
             } else {
@@ -2915,7 +5119,7 @@ return (${body})`);
           }
           const img_urls = item.urlList?.filter(Boolean) || item.downloadUrlList?.filter(Boolean);
           if (img_urls?.length > 0) {
-            const dl = await this.downloader.download_file_with_error(img_urls[0], fn, img_urls, { silent: !alertOnFail, media, mediaType: "image" });
+            const dl = await this.downloader.download_file_with_error(img_urls[0], fn, img_urls, { silent: !alertOnFail, media, mediaType: "image", progressLabel: "图集图片 " + (idx + 1) + "/" + total, statusPrefix: toastPrefix });
             if (dl.ok) downloadedCount++;
             else lastError2 = lastError2 || dl.error_msg;
           } else {
@@ -2929,13 +5133,25 @@ return (${body})`);
         }
         return { ok: downloadedCount > 0 };
       }
-      toastUpdate("正在下载...");
-      const video_urls = this._get_video_urls(video);
+      const modeNow = Config.global.features.download_video_mode || "max";
+      let originExtra = null;
+      if (!["min", "min_file"].includes(modeNow)) {
+        toastUpdate("正在解析原画母版地址...");
+        try {
+          originExtra = await this._resolve_origin_master_info(video, media);
+        } catch (e3) {
+          console.warn("[dy-dl] 获取原画母版地址异常，使用候选直链:", e3);
+        }
+      }
+      const pickedVideo = this._pick_video_urls(video, media, originExtra);
+      const video_urls = pickedVideo.urls;
+      toastUpdate("正在下载" + (pickedVideo.label ? "(" + pickedVideo.label + ")" : "") + "...");
       let lastError;
       if (video_urls.length > 0) {
-        const dl = await this.downloader.download_file_with_error(video_urls[0], filename_base, video_urls, { silent: !alertOnFail, media, mediaType: "video" });
+        const dl = await this.downloader.download_file_with_error(video_urls[0], filename_base, video_urls, { silent: !alertOnFail, media, mediaType: "video", expectedVideoSize: pickedVideo.expectedSize, minVideoBytes: pickedVideo.minVideoBytes, progressLabel: pickedVideo.label || "原画视频", statusPrefix: toastPrefix });
         if (dl.ok) {
-          toastUpdate("下载完成");
+          const sizeText = dl.savedSize ? " · " + (dl.savedSize >= 1048576 ? (dl.savedSize / 1048576).toFixed(2) + "MB" : Math.round(dl.savedSize / 1024) + "KB") : "";
+          toastUpdate("下载完成" + sizeText + (!sizeText && pickedVideo.label ? " · " + pickedVideo.label : ""), 6e3);
           return { ok: true };
         }
         lastError = dl.error_msg;
@@ -3118,6 +5334,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
   var DanmakuHandler = _DanmakuHandler;
 
   // src/index.ts
+  try {
+    install_video_sniffer();
+  } catch (e3) {
+    console.warn("[dy-dl] 视频源嗅探初始化失败（不影响原有下载）:", e3);
+  }
   var downloader = new Downloader();
   var mediaHandler = new MediaHandler(downloader);
   var videoHandler = new VideoHandler();
@@ -3141,13 +5362,13 @@ function addViaDownloadButton() {
 
   const btn = document.createElement("button");
   btn.id = "dy-via-big-download-btn";
-  btn.innerHTML = "⬇ 下载视频";
+  btn.type = "button";
 
   Object.assign(btn.style, {
     position: "fixed",
     right: "16px",
     bottom: "110px",
-    zIndex: "999999",
+    zIndex: "2147483645",
     width: "200px",
     height: "200px",
     borderRadius: "30px",
@@ -3158,35 +5379,79 @@ function addViaDownloadButton() {
     fontWeight: "bold",
     boxShadow: "0 4px 15px rgba(0,0,0,.35)",
     touchAction: "manipulation",
-    userSelect: "none"
+    userSelect: "none",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    padding: "0 10px 18px",
+    boxSizing: "border-box",
+    cursor: "pointer"
   });
 
+  const titleEl = document.createElement("div");
+  Object.assign(titleEl.style, { fontSize: "30px", fontWeight: "800", lineHeight: "1.25", textAlign: "center", color: "#ffff00" });
+  const speedEl = document.createElement("div");
+  Object.assign(speedEl.style, { fontSize: "21px", fontWeight: "700", lineHeight: "1.3", marginTop: "6px", textAlign: "center", color: "#25f4ee" });
+  const subEl = document.createElement("div");
+  Object.assign(subEl.style, { fontSize: "15px", fontWeight: "600", lineHeight: "1.3", marginTop: "6px", textAlign: "center", color: "#ffffff", opacity: "0.92" });
+  const track = document.createElement("div");
+  Object.assign(track.style, { position: "absolute", left: "14px", right: "14px", bottom: "12px", height: "12px", borderRadius: "8px", background: "rgba(0,0,0,0.32)", overflow: "hidden" });
+  const fill = document.createElement("div");
+  Object.assign(fill.style, { height: "100%", width: "0%", background: "#25f4ee", borderRadius: "8px", transition: "width 0.15s ease-out" });
+  track.appendChild(fill);
+  btn.appendChild(titleEl);
+  btn.appendChild(speedEl);
+  btn.appendChild(subEl);
+  btn.appendChild(track);
 
   btn.onclick = async function(e) {
     e.preventDefault();
     e.stopPropagation();
-
     try {
-      btn.innerHTML = "⏳ 下载中...";
-
-      // 调用原脚本下载功能
-      if (typeof mediaHandler !== "undefined" &&
-          mediaHandler.download_current_media) {
-
+      if (typeof mediaHandler !== "undefined" && mediaHandler.download_current_media) {
         await mediaHandler.download_current_media();
-
       }
-
-    } catch(err) {
+    } catch (err) {
       console.error(err);
       alert("下载失败");
     }
-
-    btn.innerHTML = "💾🪬🎬︎";
   };
 
-
   document.body.appendChild(btn);
+
+  let lastActiveTs = 0;
+  const tick = () => {
+    const snap = downloader && typeof downloader.get_progress_snapshot === "function" ? downloader.get_progress_snapshot() : { active: false, phase: "idle" };
+    const qLen = typeof mediaHandler !== "undefined" && Array.isArray(mediaHandler.queue) ? mediaHandler.queue.length : 0;
+    const running = typeof mediaHandler !== "undefined" && !!mediaHandler.queue_running;
+    if (snap && snap.active) lastActiveTs = Date.now();
+    const recentlyDone = Date.now() - lastActiveTs < 4800;
+    if (snap && snap.active || running) {
+      titleEl.textContent = snap.indeterminate ? (snap.loaded > 32768 ? "下载中" : "连接中…") : Math.floor(snap.percent || 0) + "%";
+      speedEl.textContent = snap.speedBps > 1024 ? "⚡" + formatSpeedDl(snap.speedBps) : "⚡ 加速中";
+      subEl.textContent = qLen > 0 ? "点击续排 · 待下 " + qLen : snap.indeterminate && snap.loaded > 0 ? "已下 " + formatBytesDl(snap.loaded) : "再点可继续排队";
+      fill.style.width = (snap.indeterminate ? 36 : Math.max(4, Math.min(99, snap.percent || 0))) + "%";
+    } else if (recentlyDone && snap && snap.phase === "success") {
+      titleEl.textContent = "✔ 已保存";
+      speedEl.textContent = snap.total > 0 ? formatBytesDl(snap.total) : "";
+      subEl.textContent = "点按钮下载下一个";
+      fill.style.width = "100%";
+    } else if (recentlyDone && snap && snap.phase === "error") {
+      titleEl.textContent = "下载失败";
+      speedEl.textContent = "";
+      subEl.textContent = "点击重试";
+      fill.style.width = "0%";
+    } else {
+      titleEl.textContent = "⬇ 下载视频";
+      speedEl.textContent = "";
+      subEl.textContent = qLen > 0 ? "队列 " + qLen : "";
+      fill.style.width = "0%";
+    }
+  };
+  tick();
+  setInterval(tick, 200);
 }
 
 
